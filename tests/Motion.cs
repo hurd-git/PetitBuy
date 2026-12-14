@@ -178,7 +178,7 @@ namespace PetitBuy
             {
             });
             _settingsPanel.Dismiss();
-            Pump(140);
+            Pump(100);
         }
 
         private void HighRate(Control view, string line)
@@ -272,7 +272,6 @@ namespace PetitBuy
             var buttons = new Stats();
             var icon = new Stats();
             var opening = new Stats();
-            var closing = new Stats();
             var scroll = new Stats();
             var large = new Stats();
             var view = Controls.OfType<Editor.Display>().Single();
@@ -354,15 +353,16 @@ namespace PetitBuy
                         typeof(SettingsPanel).GetMethod("OnMouseUp", _fields).Invoke(_settingsPanel, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 1, 1, 0) });
                         Pump(140);
                         Check(levels[k * 3] == 0 && push[k * 3] == 0 && !_frames.Active, "settings hover and press clear");
-                        Measure(popup, closing, () => _settingsPanel.Dismiss(), 165);
-                        Check(!_settingsPanel.Visible, "dismissed");
+                        PopupRow(MouseButtons.Left, 20, 120, 20, 120);
+                        Pump(100);
+                        Check(!_settingsPanel.Visible && _settingsPanel.FramesReleased, "short fade on release");
                     }
 
                     _settingsPanel.OpenPanel();
                     Pump(45);
                     _settingsPanel.Dismiss();
-                    Pump(170);
-                    Check(!_settingsPanel.Visible, "early dismiss");
+                    Pump(100);
+                    Check(!_settingsPanel.Visible && _settingsPanel.FramesReleased && !_frames.Active, "early dismiss");
                     TogglePlayback();
                     _playbackTimer.Stop();
                     _session.Seek(6);
@@ -427,7 +427,6 @@ namespace PetitBuy
                 buttons.Print("buttons");
                 icon.Print("play/pause");
                 opening.Print("popup open");
-                closing.Print("popup close");
                 scroll.Print("scroll 35");
                 large.Print("scroll 1200");
                 FullFrames(view, line);
@@ -543,7 +542,7 @@ namespace PetitBuy
             Check(editing && _settingsPanel.NumberKey(Keys.D1), "numeric input survives DPI change");
             _settingsPanel.NumberKey(Keys.Escape);
             _settingsPanel.Dismiss();
-            Pump(170);
+            Pump(100);
             Check(_settingsPanel.FramesReleased, "popup buffers released");
         }
 

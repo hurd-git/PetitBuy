@@ -18,7 +18,7 @@ namespace PetitBuy
             private readonly Stopwatch _elapsed = new Stopwatch();
             private Bitmap _backdrop, _blurred, _panel, _hint;
             private PanelScaler _scaler;
-            private bool _closing, _outside;
+            private bool _outside, _closing;
             private Binding _editing, _hover, _pressed;
             private string _feedback;
             public bool Listening
@@ -37,7 +37,8 @@ namespace PetitBuy
                 }
             }
 
-            private float _amount, _initial;
+            private const int CloseMs = 60;
+            private float _amount, _exit;
 
             public SettingsPanel()
             {
@@ -190,7 +191,7 @@ namespace PetitBuy
             // while each row's tint and knob radius approach their new state.
             private void AdvanceRows()
             {
-                if (_panel == null || _closing)
+                if (_panel == null)
                 {
                     _rowMotion.Stop();
                     return;
@@ -255,8 +256,7 @@ namespace PetitBuy
 
                 // 齿轮不抢前台，不能只依赖窗体激活事件。先暂停再拍摄模糊背景。
                 OwnerForm.Pause();
-                _amount = 0;
-                _initial = 0;
+                _amount = _exit = 0;
                 _outside = _closing = false;
                 _preview = OwnerForm._intervals;
                 _numeric = _dragging = _overTime = _downTime = Field.None;
@@ -290,8 +290,11 @@ namespace PetitBuy
                     OwnerForm.ActiveControl = OwnerForm._statusLabel;
                 }
 
+                // 冻结当前展开进度，从松开时的尺寸和透明度直接收尾。
                 _closing = true;
-                _initial = _amount;
+                _rowMotion.Stop();
+                _pressedButton = MouseButtons.None;
+                _outside = false;
                 _elapsed.Restart();
                 _animation.Start();
                 return true;
@@ -367,16 +370,26 @@ namespace PetitBuy
 
             private void Advance()
             {
-                float t = Math.Min(1, (float)_elapsed.Elapsed.TotalMilliseconds / (_closing ? 115 : 250));
-                _amount = _closing ? _initial * (1 - t) : t;
-                if (t >= 1)
+                float elapsed = (float)_elapsed.Elapsed.TotalMilliseconds;
+                if (_closing)
                 {
-                    _animation.Stop();
-                    if (_closing)
+                    if (elapsed >= CloseMs)
                     {
+                        _animation.Stop();
                         Hide();
                         ReleaseFrames();
                         return;
+                    }
+
+                    float t = elapsed / CloseMs;
+                    _exit = t * (2 - t);
+                }
+                else
+                {
+                    _amount = Math.Min(1, elapsed / 250);
+                    if (_amount >= 1)
+                    {
+                        _animation.Stop();
                     }
                 }
 
@@ -406,8 +419,7 @@ namespace PetitBuy
 
             private RectangleF PanelRect()
             {
-                float t = _closing ? _amount / Math.Max(.001f, _initial) : 1;
-                float zoom = _closing ? ScaleAt(_initial) - .065f * (1 - t) * (1 - t) : ScaleAt(_amount);
+                float zoom = ScaleAt(_amount) * (1 - .015f * _exit);
                 return new RectangleF(Width * (1 - zoom) * .5f, Height * (1 - zoom) * .5f, Width * zoom, Height * zoom);
             }
 
@@ -430,16 +442,14 @@ namespace PetitBuy
                     PaintPanel();
                 }
 
-                float t = _closing ? _amount / Math.Max(.001f, _initial) : 1;
-                float alpha = _closing ? Math.Min(1, _initial * 6) * t : Math.Min(1, _amount * 6);
                 // 背景已经不透明，直接复制，省去整窗逐像素混合。
                 var mode = g.CompositingMode;
                 g.CompositingMode = CompositingMode.SourceCopy;
                 g.DrawImageUnscaled(_blurred, 0, 0);
                 g.CompositingMode = mode;
 
-                Layer(g, PanelRect(), alpha);
-                float hint = _closing ? Math.Min(1, Math.Max(0, _initial * 5 - 1)) * t * t : Math.Min(1, Math.Max(0, _amount * 5 - 1));
+                Layer(g, PanelRect(), Math.Min(1, _amount * 6) * (1 - _exit));
+                float hint = Math.Min(1, Math.Max(0, _amount * 5 - 1)) * (1 - _exit);
                 if (hint > 0)
                 {
                     DrawHint(g, hint);

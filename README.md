@@ -7,7 +7,7 @@
 <p align="center"><strong>《星布谷地》梗力收购文案发送小助手</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.1-54a3ff?style=flat-square" alt="版本 1.0.1">
+  <img src="https://img.shields.io/badge/version-1.0.2-54a3ff?style=flat-square" alt="版本 1.0.2">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-24292f?style=flat-square" alt="平台 Windows 10 和 11（64 位）">
   <a href="https://dotnet.microsoft.com/zh-cn/download/dotnet-framework/net48"><img src="https://img.shields.io/badge/.NET-Framework%204.8-512bd4?style=flat-square&amp;logo=dotnet" alt=".NET Framework 4.8"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL%203.0-44b549?style=flat-square" alt="许可证 GNU GPL 3.0"></a>

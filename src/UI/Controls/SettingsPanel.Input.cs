@@ -329,7 +329,7 @@ namespace PetitBuy
             protected override void OnMouseUp(MouseEventArgs e)
             {
                 base.OnMouseUp(e);
-                if (_closing || e.Button != _pressedButton)
+                if (e.Button != _pressedButton)
                 {
                     return;
                 }
@@ -379,20 +379,17 @@ namespace PetitBuy
                 {
                     using (var path = Card())
                     {
-                        if (!path.IsVisible(pt))
+                        if (!path.IsVisible(pt) && Dismiss())
                         {
-                            Dismiss();
+                            return;
                         }
                     }
                 }
 
                 _downTime = Field.None;
                 _outside = false;
-                if (!_closing)
-                {
-                    SetHover(Hit(pt), TimeHit(pt));
-                    AnimateRows();
-                }
+                SetHover(Hit(pt), TimeHit(pt));
+                AnimateRows();
             }
         }
     }
