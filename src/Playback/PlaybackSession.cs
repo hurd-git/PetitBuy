@@ -23,6 +23,7 @@ namespace PetitBuy
         private long _nextPasteAt, _enterAt;
         // -1 表示没有待提交的粘贴。拖动进度只改变 Index，保留草稿段号以提示用户清空输入框。
         private int _draftIndex = -1;
+        private bool _checkInputOnStart;
         private int _lastCountdown;
         private bool _inTick;
         private int _generation;
@@ -76,6 +77,11 @@ namespace PetitBuy
         public IntPtr PasteWindow { get; private set; }
         public string Status { get; private set; }
 
+        private string ReadyStatus
+        {
+            get { return "共 " + Sent.Length + " 段"; }
+        }
+
         public PlaybackSession(IDesktop desktop, IPlaybackClock clock)
         {
             _desktop = desktop;
@@ -94,12 +100,18 @@ namespace PetitBuy
             Document = new MessageDocument(text);
             Sent = new bool[Document.Messages.Length];
             Index = 0;
-            Status = "共 " + Sent.Length + " 段";
+            Status = ReadyStatus;
         }
 
         public void Start()
         {
             if (Sent.Length == 0 || (Active && !Paused))
+            {
+                return;
+            }
+
+            // 上一次只发出了按下事件时，继续前只补松键，不重发回车或重复粘贴。
+            if (EnterHeld && (!FinishEnter() || !Active))
             {
                 return;
             }
@@ -115,7 +127,12 @@ namespace PetitBuy
             _lastCountdown = 0;
             _nextPasteAt = _enterAt = CountdownMs;
             _clock.Restart();
-            Status = "5 秒后开始";
+            Status = CountdownStatus(CountdownMs / 1000);
+        }
+
+        private string CountdownStatus(int seconds)
+        {
+            return seconds + (ClearDraft || _checkInputOnStart ? " 秒 · 请清空输入框" : " 秒后开始 · 切到目标窗口");
         }
 
         public void Seek(int index)
@@ -132,6 +149,7 @@ namespace PetitBuy
 
             if (!Active)
             {
+                Array.Clear(Sent, 0, Sent.Length);
                 Mode = PlaybackMode.Paused;
             }
 
@@ -139,7 +157,7 @@ namespace PetitBuy
             Status = "待发 " + (Index + 1) + " / " + Sent.Length + (ClearDraft ? " · 先清空游戏输入框" : Pending ? " · 已粘贴" : "");
         }
 
-        public void Pause()
+        public void Pause(string reason = null)
         {
             if (!Active || Paused)
             {
@@ -147,30 +165,25 @@ namespace PetitBuy
             }
 
             Mode = PlaybackMode.Paused;
-            if (EnterHeld)
+            if (EnterHeld && !FinishEnter())
             {
-                try
-                {
-                    ReleaseEnter();
-                }
-                catch (InvalidOperationException ex)
-                {
-                    End("已停止：" + ex.Message);
-                    return;
-                }
-
-                MarkSent();
+                return;
             }
 
             if (Active)
             {
-                Status = "已暂停   " + Index + " / " + Sent.Length + (Pending ? " · 已粘贴" : "");
+                string detail = ClearDraft ? " · 请清空输入框" : Pending ? " · 已粘贴" : "";
+                Status = string.IsNullOrEmpty(reason)
+                    ? "已暂停   " + Index + " / " + Sent.Length + detail
+                    : "已暂停 · " + reason;
             }
         }
 
         public void Reset()
         {
-            End("已停止");
+            // 停止只恢复本地编辑状态，不碰外部窗口。若仍有草稿，下次倒计时再提醒。
+            _checkInputOnStart |= _draftIndex >= 0 && !EnterHeld;
+            End(ReadyStatus);
             Index = 0;
             Array.Clear(Sent, 0, Sent.Length);
         }
@@ -185,16 +198,25 @@ namespace PetitBuy
             }
 
             EnterHeld = false;
-            Status = reason + (_draftIndex >= 0 ? " · 请检查输入框" : "");
+            Status = reason;
             Mode = PlaybackMode.Idle;
             _draftIndex = -1;
             PasteWindow = IntPtr.Zero;
         }
 
-        private void ReleaseEnter()
+        private bool FinishEnter()
         {
-            _keyboard.Press(KeyboardInput.Enter(true));
+            if (!_keyboard.TryRelease(KeyboardInput.Enter(true)))
+            {
+                // 未能确认松键前锁住段号。暂停和继续都不能再次按下回车。
+                Mode = PlaybackMode.Paused;
+                Status = "已暂停 · 请手动松开回车";
+                return false;
+            }
+
             EnterHeld = false;
+            MarkSent();
+            return true;
         }
 
         // 回车抬起后推进一次。Sent 仅记录按键执行进度，程序无法确认游戏是否收到消息。
@@ -224,6 +246,11 @@ namespace PetitBuy
             {
                 Advance(ownWindow, timing);
             }
+            catch (InvalidOperationException ex)
+            {
+                // 系统拒绝模拟按键时保留进度，尤其要保留已粘贴但未按下回车的草稿。
+                Pause(ex.Message);
+            }
             finally
             {
                 _inTick = false;
@@ -239,7 +266,7 @@ namespace PetitBuy
                 if (_lastCountdown != seconds)
                 {
                     _lastCountdown = seconds;
-                    Status = seconds + (ClearDraft ? " 秒 · 请清空输入框" : " 秒后开始 · 切到目标窗口");
+                    Status = CountdownStatus(seconds);
                 }
 
                 return;
@@ -301,8 +328,7 @@ namespace PetitBuy
             {
                 if (EnterHeld)
                 {
-                    ReleaseEnter();
-                    MarkSent();
+                    FinishEnter();
                     return false;
                 }
 
@@ -318,8 +344,7 @@ namespace PetitBuy
         {
             if (EnterHeld)
             {
-                ReleaseEnter();
-                MarkSent();
+                FinishEnter();
                 return;
             }
 
@@ -377,7 +402,10 @@ namespace PetitBuy
                 return;
             }
 
+            // 部分按键被拦截时，粘贴可能已发生，不自动补按回车。
+            _checkInputOnStart = true;
             _keyboard.PasteChord();
+            _checkInputOnStart = false;
             PasteWindow = window;
             _draftIndex = Index;
             _enterAt = _clock.ElapsedMilliseconds + delay;

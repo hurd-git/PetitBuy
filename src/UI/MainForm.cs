@@ -203,10 +203,15 @@ namespace PetitBuy
             {
                 EnableMinimizeAnimation();
                 ActiveControl = _statusLabel;
-                if (!_stopKey.Bound || !_playKey.Bound)
+                if (_stopKey.Missing || _playKey.Missing)
                 {
                     _statusLabel.Text = "快捷键未绑定 · 点击设置修改";
                 }
+            };
+            // 开始时允许留在本窗体等待切出。用户切走后再次激活本窗体，立即暂停。
+            Activated += delegate
+            {
+                Pause();
             };
             Deactivate += delegate
             {
@@ -228,7 +233,7 @@ namespace PetitBuy
                 }
                 catch (Exception ex)
                 {
-                    End("已停止：" + ex.Message);
+                    Pause(ex.Message);
                 }
             };
             FormClosing += delegate

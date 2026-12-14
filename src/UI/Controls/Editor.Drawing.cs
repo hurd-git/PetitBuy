@@ -67,8 +67,7 @@ namespace PetitBuy
                     return;
                 }
 
-                // Native IME composition may briefly differ from the committed snapshot.
-                string value = _composing || _editing || _restoring ? Text : form._session.Document.Text;
+                string value = _editing || _restoring ? Text : form._session.Document.Text;
                 // Use one viewport snapshot for both layers, even at row boundaries.
                 int first = ScrollRail.FirstRow, shift = ScrollRail.PixelOffset;
                 g.Clear(BackColor);
@@ -114,7 +113,7 @@ namespace PetitBuy
                 }
 
                 bool progress = session.Active || session.Index > 0;
-                int anchor = SelectionStart, limit = anchor + (Focused ? SelectionLength : 0);
+                int anchor = SelectionStart, limit = anchor + (Focused && !_composing ? SelectionLength : 0);
                 int height = Math.Max(1, RowHeight);
                 int part = 0;
                 if (progress)

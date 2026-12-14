@@ -251,6 +251,7 @@ namespace PetitBuy
                 LeftUp = 0x202,
                 DoubleClick = 0x203,
                 MouseWheel = 0x20A,
+                ImeSetContext = 0x281,
                 Cut = 0x300,
                 Paste = 0x302,
                 Clear = 0x303,
@@ -274,10 +275,40 @@ namespace PetitBuy
 
                 if (!ReadOnly && !_restoring)
                 {
+                    if (message == EditMessage.ImeSetContext && m.WParam != IntPtr.Zero)
+                    {
+                        // 只隐藏系统组词白框，候选列表仍由输入法自己定位和绘制。
+                        m.LParam = (IntPtr)(m.LParam.ToInt64() & ~0x80000000L);
+                    }
+
+                    if (message == EditMessage.ImeComposition)
+                    {
+                        // 组词、候选变化和取消都不写入编辑器，也不生成临时选区。
+                        if ((m.LParam.ToInt64() & ResultString) == 0)
+                        {
+                            return;
+                        }
+
+                        string result = ReadImeResult();
+                        if (result.Length > 0)
+                        {
+                            CommitImeResult(result);
+                            return;
+                        }
+
+                        // 未取得整词时交给原生控件处理逐字提交。
+                    }
+
                     char ch = (char)(m.WParam.ToInt64() & 0xffff);
                     if (message == EditMessage.Paste || (message == EditMessage.Character && ch == 22))
                     {
                         PasteClipboard();
+                        return;
+                    }
+
+                    if (!_editing && RejectDeletion(message, ch))
+                    {
+                        Warn();
                         return;
                     }
 
@@ -290,16 +321,6 @@ namespace PetitBuy
                     {
                         Warn();
                         return;
-                    }
-
-                    if (message == EditMessage.ImeComposition && (m.LParam.ToInt64() & 0x800) != 0)
-                    {
-                        string commit = CommittedText();
-                        if (commit.Length > 0 && !CanInsert(commit))
-                        {
-                            Warn();
-                            return;
-                        }
                     }
                 }
 
@@ -380,8 +401,9 @@ namespace PetitBuy
                     _composing = message == EditMessage.ImeStart;
                 }
 
-                if (Focused && (typing || selection || clipboard || compositionEdge ||
-                    message == EditMessage.SetReadOnly || message == EditMessage.SetText))
+                bool resetCaret = typing || selection || clipboard || message == EditMessage.ReplaceSelection ||
+                    message == EditMessage.SetText || message == EditMessage.SetReadOnly || message == EditMessage.EditUndo;
+                if (Focused && (resetCaret || compositionEdge))
                 {
                     RestartBlink();
                 }
@@ -393,7 +415,7 @@ namespace PetitBuy
                 }
 
                 if (typing || selection || dragging || scrolling || autoScroll || clipboard ||
-                    message == EditMessage.ImeComposition || message == EditMessage.ImeEnd ||
+                    message == EditMessage.ImeComposition || compositionEdge ||
                     message == EditMessage.HorizontalScroll || message == EditMessage.ScrollCaret ||
                     message == EditMessage.ReplaceSelection || message == EditMessage.SetFocus ||
                     message == EditMessage.DoubleClick)

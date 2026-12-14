@@ -39,8 +39,12 @@ namespace PetitBuy
             // Check the paragraph being changed, including the unselected suffix.
             private string EditedBlock(string insert, out int start, out int end, out int caret)
             {
-                string value = Text;
-                int a = SelectionStart, b = a + SelectionLength;
+                int a = SelectionStart;
+                return EditedBlock(Text, a, a + SelectionLength, insert, out start, out end, out caret);
+            }
+
+            private static string EditedBlock(string value, int a, int b, string insert, out int start, out int end, out int caret)
+            {
                 start = a > 0 ? value.LastIndexOf('\n', a - 1) + 1 : 0;
                 end = value.IndexOf('\r', b);
                 if (end < 0)
@@ -56,6 +60,40 @@ namespace PetitBuy
             {
                 int start, end, caret;
                 return MessageRules.Fits(EditedBlock(insert, out start, out end, out caret));
+            }
+
+            // 原生 EDIT 只有一条撤销记录。跨段删除前先校验合并结果，避免写回全文清空记录。
+            private bool RejectDeletion(EditMessage message, char ch)
+            {
+                bool back = message == EditMessage.Character && ch == '\b';
+                bool forward = message == EditMessage.KeyDown && (Keys)ch == Keys.Delete;
+                if (!back && !forward && message != EditMessage.Clear && message != EditMessage.Cut &&
+                    !(message == EditMessage.Character && ch == 24))
+                {
+                    return false;
+                }
+
+                int a = SelectionStart, b = a + SelectionLength;
+                string value = Text;
+                if (a == b)
+                {
+                    if (back && a >= 2 && value[a - 1] == '\n')
+                    {
+                        a -= 2;
+                    }
+                    else if (forward && b + 1 < value.Length && value[b] == '\r')
+                    {
+                        b += 2;
+                    }
+                    else
+                    {
+                        return false;
+                    }
+                }
+
+                int start, end, caret;
+                return value.IndexOf('\n', a, b - a) >= 0 &&
+                    !MessageRules.Fits(EditedBlock(value, a, b, "", out start, out end, out caret));
             }
 
             private bool HandleBreak()
@@ -131,7 +169,9 @@ namespace PetitBuy
                 ReplaceSelection(Handle, 0xC2, undo ? (IntPtr)1 : IntPtr.Zero, newValue.Substring(start, newValue.Length - start - tail));
             }
 
-            private string CommittedText()
+            private const int ResultString = 0x800;
+
+            private string ReadImeResult()
             {
                 IntPtr context = ImmGetContext(Handle);
                 if (context == IntPtr.Zero)
@@ -141,20 +181,32 @@ namespace PetitBuy
 
                 try
                 {
-                    int len = ImmGetCompositionStringW(context, 0x800, null, 0);
+                    int len = ImmGetCompositionStringW(context, ResultString, null, 0);
                     if (len <= 0)
                     {
                         return "";
                     }
 
                     var bytes = new byte[len];
-                    int count = ImmGetCompositionStringW(context, 0x800, bytes, len);
+                    int count = ImmGetCompositionStringW(context, ResultString, bytes, len);
                     return count <= 0 ? "" : System.Text.Encoding.Unicode.GetString(bytes, 0, count);
                 }
                 finally
                 {
                     ImmReleaseContext(Handle, context);
                 }
+            }
+
+            private void CommitImeResult(string result)
+            {
+                if (!CanInsert(result))
+                {
+                    Warn();
+                    return;
+                }
+
+                // 整词只替换一次，避免结束组词后再逐字投递 WM_CHAR 导致光标跳动。
+                ReplaceSelection(Handle, 0xC2, (IntPtr)1, result);
             }
 
             // 选区两端未被替换的文字也占用段落容量。先拼出受影响的整段，再分句和映射光标。
@@ -173,6 +225,11 @@ namespace PetitBuy
                 if (!MessageRules.Fits(block))
                 {
                     block = MessageRules.WrapImport(block, ref caret);
+                    if (block == null)
+                    {
+                        Warn();
+                        return;
+                    }
                 }
 
                 string value = Text;
@@ -273,7 +330,12 @@ namespace PetitBuy
                     _restoring = true;
                     try
                     {
-                        ReplaceChangedRows(value, compact, false);
+                        // 将原生编辑和空行整理合并为同一次可撤销替换，避免撤销到连续空行。
+                        ReplaceChangedRows(value, AcceptedText, false);
+                        if (compact != AcceptedText)
+                        {
+                            ReplaceChangedRows(AcceptedText, compact, true);
+                        }
                         Select(caret, 0);
                         ScrollToCaret();
                     }

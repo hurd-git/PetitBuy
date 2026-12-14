@@ -16,7 +16,8 @@ namespace PetitBuy
             private long _lastRowFrame;
             private bool _dirty;
             private readonly Stopwatch _elapsed = new Stopwatch();
-            private Bitmap _blurred, _panel;
+            private Bitmap _backdrop, _blurred, _panel, _hint;
+            private PanelScaler _scaler;
             private bool _closing, _outside;
             private Binding _editing, _hover, _pressed;
             private string _feedback;
@@ -71,17 +72,40 @@ namespace PetitBuy
                 _rowMotion.Stop();
                 Array.Clear(_hoverLevel, 0, 4);
                 Array.Clear(_pushLevel, 0, 4);
+                if (_backdrop != null)
+                {
+                    _backdrop.Dispose();
+                    _backdrop = null;
+                }
+
+                ReleasePanel();
+            }
+
+            private void ReleasePanel()
+            {
                 if (_blurred != null)
                 {
                     _blurred.Dispose();
+                    _blurred = null;
+                }
+
+                if (_hint != null)
+                {
+                    _hint.Dispose();
+                    _hint = null;
+                }
+
+                if (_scaler != null)
+                {
+                    _scaler.Dispose();
+                    _scaler = null;
                 }
 
                 if (_panel != null)
                 {
                     _panel.Dispose();
+                    _panel = null;
                 }
-
-                _blurred = _panel = null;
             }
 
             protected override void Dispose(bool disposing)
@@ -111,26 +135,34 @@ namespace PetitBuy
                 return result;
             }
 
-            // 打开时只截取并模糊一次背景。面板可见时发送仍可继续，收起后由主窗体重绘实时进度。
+            // 在暂停后截取一次背景，面板动画期间复用模糊图。
             private void Prepare()
             {
                 ReleaseFrames();
                 var form = (MainForm)Parent;
                 using (var sharp = form.Snapshot())
                 using (var mid = Resample(sharp, 168, 105))
-                using (var small = Resample(mid, 96, 60))
                 {
-                    _blurred = Resample(small, Width, Height);
+                    _backdrop = Resample(mid, 96, 60);
                 }
 
-                using (var g = Graphics.FromImage(_blurred))
+                using (var g = Graphics.FromImage(_backdrop))
                 using (var b = new SolidBrush(Color.FromArgb(_theme == 0 ? 111 : 96, 18, 17, 15)))
                 {
-                    g.FillRectangle(b, ClientRectangle);
+                    g.FillRectangle(b, 0, 0, _backdrop.Width, _backdrop.Height);
                 }
 
-                _panel = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
+                PreparePanel();
                 Redraw();
+            }
+
+            // 跨显示器时只重建与尺寸有关的缓存，保留当前进度、滑块和输入状态。
+            private void PreparePanel()
+            {
+                ReleasePanel();
+                _blurred = Resample(_backdrop, Width, Height);
+                _panel = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
+                _dirty = true;
             }
 
             private void AnimateRows()
@@ -199,21 +231,18 @@ namespace PetitBuy
                 }
             }
 
-            private Rectangle _panelBounds;
-
-            private void PaintPanel(Rectangle bounds)
+            // 按静止时的物理像素排版一次。每帧重绘不同字号会让小字的笔画和字距来回跳动。
+            private void PaintPanel()
             {
                 using (var g = Graphics.FromImage(_panel))
                 {
                     g.Clear(Color.Transparent);
-                    g.TranslateTransform(bounds.X, bounds.Y);
-                    g.ScaleTransform(bounds.Width / 400f, bounds.Height / 250f);
+                    g.ScaleTransform(Width / 400f, Height / 250f);
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                     DrawPanel(g, OwnerForm);
                 }
 
-                _panelBounds = bounds;
                 _dirty = false;
             }
 
@@ -224,6 +253,8 @@ namespace PetitBuy
                     return;
                 }
 
+                // 齿轮不抢前台，不能只依赖窗体激活事件。先暂停再拍摄模糊背景。
+                OwnerForm.Pause();
                 _amount = 0;
                 _initial = 0;
                 _outside = _closing = false;
@@ -239,16 +270,16 @@ namespace PetitBuy
                 _animation.Start();
             }
 
-            public void Dismiss()
+            public bool Dismiss()
             {
                 if (!Visible || _closing)
                 {
-                    return;
+                    return true;
                 }
 
                 if (!FinishNumber())
                 {
-                    return;
+                    return false;
                 }
 
                 _dragging = _downTime = Field.None;
@@ -263,6 +294,7 @@ namespace PetitBuy
                 _initial = _amount;
                 _elapsed.Restart();
                 _animation.Start();
+                return true;
             }
 
             public void CancelEdit()
@@ -300,7 +332,7 @@ namespace PetitBuy
                     return;
                 }
 
-                _feedback = OwnerForm.Rebind(_editing, key);
+                _feedback = OwnerForm.Rebind(_editing, key == Keys.Delete ? Keys.None : key);
                 if (_feedback == null)
                 {
                     _editing = null;
@@ -312,11 +344,6 @@ namespace PetitBuy
             private void Edit(Binding item)
             {
                 var form = OwnerForm;
-                if (form._playbackTimer.Enabled)
-                {
-                    form.Pause();
-                }
-
                 form.Activate();
                 Focus();
                 if (!Focused)
@@ -356,40 +383,38 @@ namespace PetitBuy
                 Invalidate();
             }
 
-            private static void Layer(Graphics g, Bitmap image, float opacity)
+            private void Layer(Graphics g, RectangleF bounds, float opacity)
             {
                 if (opacity <= 0)
                 {
                     return;
                 }
 
-                if (opacity >= 1)
+                if (opacity >= 1 && bounds.Width == Width && bounds.Height == Height)
                 {
-                    g.DrawImageUnscaled(image, 0, 0);
+                    g.DrawImageUnscaled(_panel, 0, 0);
                     return;
                 }
 
-                using (var attr = new ImageAttributes())
+                if (_scaler == null)
                 {
-                    attr.SetColorMatrix(new ColorMatrix { Matrix33 = opacity });
-                    int x = image.Width / 10, y = image.Height / 40;
-                    var bounds = new Rectangle(x, y, image.Width - 2 * x, image.Height - 2 * y);
-                    g.DrawImage(image, bounds, x, y, bounds.Width, bounds.Height, GraphicsUnit.Pixel, attr);
+                    _scaler = new PanelScaler(_panel.Size);
                 }
+
+                _scaler.Draw(g, _panel, bounds, opacity);
             }
 
-            private Rectangle PanelRect()
+            private RectangleF PanelRect()
             {
                 float t = _closing ? _amount / Math.Max(.001f, _initial) : 1;
                 float zoom = _closing ? ScaleAt(_initial) - .065f * (1 - t) * (1 - t) : ScaleAt(_amount);
-                int dx = (int)Math.Round(Width * (zoom - 1) * .5f), dy = (int)Math.Round(Height * (zoom - 1) * .5f);
-                return Rectangle.Inflate(ClientRectangle, dx, dy);
+                return new RectangleF(Width * (1 - zoom) * .5f, Height * (1 - zoom) * .5f, Width * zoom, Height * zoom);
             }
 
             protected override void OnPaint(PaintEventArgs e)
             {
                 var g = e.Graphics;
-                if (_blurred == null)
+                if (_backdrop == null)
                 {
                     g.Clear(_brown);
                     return;
@@ -397,35 +422,26 @@ namespace PetitBuy
 
                 if (_panel.Size != ClientSize)
                 {
-                    _panel.Dispose();
-                    _panel = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
-                    _dirty = true;
+                    PreparePanel();
                 }
 
-                var bounds = PanelRect();
-                if (_dirty || _panelBounds != bounds)
+                if (_dirty)
                 {
-                    PaintPanel(bounds);
+                    PaintPanel();
                 }
 
                 float t = _closing ? _amount / Math.Max(.001f, _initial) : 1;
                 float alpha = _closing ? Math.Min(1, _initial * 6) * t : Math.Min(1, _amount * 6);
-                // Keep the underlying text soft until the panel is gone. Hiding restores live progress.
-                if (_blurred.Size == ClientSize)
-                {
-                    g.DrawImageUnscaled(_blurred, 0, 0);
-                }
-                else
-                {
-                    g.DrawImage(_blurred, ClientRectangle);
-                }
+                // 背景已经不透明，直接复制，省去整窗逐像素混合。
+                var mode = g.CompositingMode;
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.DrawImageUnscaled(_blurred, 0, 0);
+                g.CompositingMode = mode;
 
-                Layer(g, _panel, alpha);
+                Layer(g, PanelRect(), alpha);
                 float hint = _closing ? Math.Min(1, Math.Max(0, _initial * 5 - 1)) * t * t : Math.Min(1, Math.Max(0, _amount * 5 - 1));
                 if (hint > 0)
                 {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.ScaleTransform(Width / 400f, Height / 250f);
                     DrawHint(g, hint);
                 }
             }

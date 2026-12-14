@@ -12,6 +12,10 @@ namespace PetitBuy
             public Keys Key;
             public int Id;
             public bool Bound;
+            public bool Missing
+            {
+                get { return Key != Keys.None && !Bound; }
+            }
 
             public Binding(int id, Keys key)
             {
@@ -41,6 +45,11 @@ namespace PetitBuy
 
         private bool Register(int id, Keys key)
         {
+            if (key == Keys.None)
+            {
+                return false;
+            }
+
             int modifiers = NoRepeat;
             if ((key & Keys.Alt) != 0)
             {
@@ -74,7 +83,7 @@ namespace PetitBuy
 
         private string Rebind(Binding binding, Keys key)
         {
-            if (!HotkeyRules.Allowed(key))
+            if (key != Keys.None && !HotkeyRules.Allowed(key))
             {
                 return "此键不可用，请换一个按键";
             }
@@ -82,24 +91,27 @@ namespace PetitBuy
             Binding other = binding == _stopKey ? _playKey : _stopKey;
             if (key == other.Key)
             {
-                return "两个操作不能使用同一快捷键";
+                key = Keys.None;
             }
 
-            if (key == binding.Key && binding.Bound)
+            if (key == binding.Key && (binding.Bound || key == Keys.None))
             {
                 return null;
             }
 
-            int next = ReserveKey(key);
+            int next = key == Keys.None ? -1 : ReserveKey(key);
             if (next < 0)
             {
-                return "按键已被占用或系统保留，请换一个";
+                key = Keys.None;
             }
 
             bool saved = SettingsStore.Save(binding == _stopKey ? key : _stopKey.Key, binding == _playKey ? key : _playKey.Key, _intervals, _theme);
             if (!saved)
             {
-                _desktop.Unregister(Handle, next);
+                if (next >= 0)
+                {
+                    _desktop.Unregister(Handle, next);
+                }
                 return "保存失败，请检查目录写入权限";
             }
 
@@ -108,12 +120,16 @@ namespace PetitBuy
                 _desktop.Unregister(Handle, binding.Id);
             }
 
-            binding.Id = next;
+            if (next >= 0)
+            {
+                binding.Id = next;
+            }
+
             binding.Key = key;
-            binding.Bound = true;
+            binding.Bound = next >= 0;
             if (!_session.Active && _session.Index == 0)
             {
-                _statusLabel.Text = _stopKey.Bound && _playKey.Bound ? "共 " + _session.Document.Messages.Length + " 段" : "快捷键未绑定 · 点击设置修改";
+                _statusLabel.Text = _stopKey.Missing || _playKey.Missing ? "快捷键未绑定 · 点击设置修改" : _session.Status;
             }
 
             return null;

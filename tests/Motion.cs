@@ -435,6 +435,118 @@ namespace PetitBuy
             }
         }
 
+        private sealed partial class SettingsPanel
+        {
+            // 采样深色主题的“消息间隔”。扣除弹窗的缩放后，文字重心应保持稳定。
+            public void CheckLabelMotion()
+            {
+                var xs = new List<double>();
+                var ys = new List<double>();
+                var times = new List<double>();
+                bool hits = true;
+                using (var image = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+                using (var g = Graphics.FromImage(image))
+                using (var args = new PaintEventArgs(g, ClientRectangle))
+                {
+                    // 固定采样 250 ms 内的 30 帧。计时不包含后面的像素读取。
+                    for (int frame = 0; frame <= 30; frame++)
+                    {
+                        _amount = frame / 30f;
+                        var state = g.Save();
+                        double start = Now;
+                        OnPaint(args);
+                        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+                        double elapsed = Now - start;
+                        g.Restore(state);
+                        if (frame > 0 && frame < 30)
+                        {
+                            times.Add(elapsed);
+                        }
+
+                        double zoom = ScaleAt(_amount);
+                        int xKey = (int)Math.Round(Width * (.5 + (CapCenter / 400.0 - .5) * zoom));
+                        int yKey = (int)Math.Round(Height * (.5 + (PlayY / 250.0 - .5) * zoom));
+                        hits &= Hit(Logical(new Point(xKey, yKey))) == OwnerForm._playKey;
+                        if (frame < 5)
+                        {
+                            continue; // 淡入时背景会影响文字亮度。
+                        }
+
+                        double sum = 0, xSum = 0, ySum = 0;
+                        for (int y = Height * 50 / 250; y < Height * 73 / 250; y++)
+                        {
+                            for (int x = Width * 67 / 400; x < Width * 131 / 400; x++)
+                            {
+                                double ink = Math.Max(0, image.GetPixel(x, y).R - 90);
+                                sum += ink;
+                                xSum += ink * (x + .5);
+                                ySum += ink * (y + .5);
+                            }
+                        }
+
+                        xs.Add((xSum / sum - Width / 2.0) / zoom);
+                        ys.Add((ySum / sum - Height / 2.0) / zoom);
+                    }
+                }
+
+                times.Sort();
+                double dx = xs.Max() - xs.Min(), dy = ys.Max() - ys.Min();
+                Console.WriteLine("Panel {0}x{1} drift={2:F3}x{3:F3}px median={4:F2}ms p95={5:F2}ms",
+                    Width, Height, dx, dy, times[14], times[27]);
+                Check(dx < .35 && dy < .35, "settings label stays aligned through overshoot and settling");
+                Check(hits && _blurred.Size == ClientSize && _panel.Size == ClientSize, "panel hit test and DPI caches");
+            }
+
+            public bool FramesReleased
+            {
+                get { return _backdrop == null && _blurred == null && _panel == null && _hint == null && _scaler == null; }
+            }
+        }
+
+        private void CheckPopupScales()
+        {
+            _theme = 0;
+            ApplySkin();
+            var displays = new[,]
+            {
+                { 1280, 720, 100 }, { 1366, 768, 125 }, { 1920, 1080, 100 }, { 1920, 1080, 125 },
+                { 1920, 1080, 150 }, { 2560, 1440, 150 }, { 2560, 1440, 175 }, { 3440, 1440, 125 },
+                { 3840, 2160, 200 }, { 3840, 2160, 225 }, { 3840, 2160, 250 }, { 3840, 2160, 300 },
+                { 1280, 720, 250 }
+            };
+            for (int i = 0; i < displays.GetLength(0); i++)
+            {
+                var area = new Rectangle(-7000, -6000, displays[i, 0], displays[i, 1]);
+                int percent = displays[i, 2];
+                ApplyWindowDpi(96 * percent / 100, area, true);
+                Console.Write("{0}x{1} {2}% ", area.Width, area.Height, percent);
+                Check(Width <= area.Width && Height <= area.Height && _settingsPanel.Bounds == ClientRectangle,
+                    "settings fit the display");
+                if (i == 0)
+                {
+                    _settingsPanel.OpenPanel();
+                    Pump(320);
+                }
+
+                _settingsPanel.CheckLabelMotion();
+            }
+
+            Check(!_frames.Active, "no idle frames after resize");
+            PopupRow(MouseButtons.Left, 290, 61, 290, 61);
+            bool editing = _settingsPanel.NumberKey(Keys.D3);
+            ApplyWindowDpi(120, new Rectangle(-6000, -6000, 1920, 1080), true);
+            using (var image = new Bitmap(Width, Height))
+            {
+                _settingsPanel.DrawToBitmap(image, ClientRectangle);
+            }
+
+            Check(editing && _settingsPanel.NumberKey(Keys.D1), "numeric input survives DPI change");
+            _settingsPanel.NumberKey(Keys.Escape);
+            _settingsPanel.Dismiss();
+            Pump(170);
+            Check(_settingsPanel.FramesReleased, "popup buffers released");
+        }
+
         public static int TestMotion()
         {
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
@@ -453,6 +565,7 @@ namespace PetitBuy
                     f.Show();
                     Pump(120);
                     f.MeasureMotion();
+                    f.CheckPopupScales();
                     f.Close();
                 }
             }

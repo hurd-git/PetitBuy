@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Windows.Forms;
 
 namespace PetitBuy
@@ -119,7 +120,7 @@ namespace PetitBuy
                     }
                 }
 
-                string name = active ? "请按新键" : HotkeyRules.KeyName(item.Key) + (item.Bound ? "" : " 未绑定");
+                string name = active ? "请按新键" : item.Bound ? HotkeyRules.KeyName(item.Key) : "未绑定";
                 float size = active || !item.Bound ? 8.8f : 9.5f;
                 float width;
                 using (var font = Typeface.Create(size, GraphicsUnit.Pixel))
@@ -142,8 +143,8 @@ namespace PetitBuy
                 }
                 else if (!item.Bound)
                 {
-                    cap = C("764E41");
-                    ink = C("FFE4CF");
+                    cap = Mix(strip, _muted, .6f);
+                    ink = Mix(cap, _cream, .82f);
                 }
                 else
                 {
@@ -266,6 +267,36 @@ namespace PetitBuy
 
             private void DrawHint(Graphics g, float opacity)
             {
+                // 提示位置固定，缓存带描边的文字，动画只改变整层透明度。
+                int x = Width * 3 / 8, y = Height * 9 / 10;
+                if (_hint == null)
+                {
+                    _hint = new Bitmap(Width - 2 * x, Height - y, PixelFormat.Format32bppPArgb);
+                    using (var text = Graphics.FromImage(_hint))
+                    {
+                        text.SmoothingMode = SmoothingMode.AntiAlias;
+                        text.TranslateTransform(-x, -y);
+                        text.ScaleTransform(Width / 400f, Height / 250f);
+                        PaintHint(text);
+                    }
+                }
+
+                if (opacity >= 1)
+                {
+                    g.DrawImageUnscaled(_hint, x, y);
+                    return;
+                }
+
+                using (var attr = new ImageAttributes())
+                {
+                    attr.SetColorMatrix(new ColorMatrix { Matrix33 = opacity });
+                    g.DrawImage(_hint, new Rectangle(x, y, _hint.Width, _hint.Height),
+                        0, 0, _hint.Width, _hint.Height, GraphicsUnit.Pixel, attr);
+                }
+            }
+
+            private static void PaintHint(Graphics g)
+            {
                 const string hint = "点击空白区域关闭";
                 using (var f = Typeface.Create(9.5f, GraphicsUnit.Pixel))
                 using (var path = new GraphicsPath())
@@ -274,11 +305,11 @@ namespace PetitBuy
                     Alignment = StringAlignment.Center,
                     LineAlignment = StringAlignment.Center
                 })
-                using (var outline = new Pen(Color.FromArgb((int)(110 * opacity), 47, 40, 29), 1.6f)
+                using (var outline = new Pen(Color.FromArgb(110, 47, 40, 29), 1.6f)
                 {
                     LineJoin = LineJoin.Round
                 })
-                using (var fill = new SolidBrush(Color.FromArgb((int)(230 * opacity), 255, 251, 220)))
+                using (var fill = new SolidBrush(Color.FromArgb(230, 255, 251, 220)))
                 {
                     path.AddString(hint, f.FontFamily, (int)f.Style, f.Size, new PointF(200, 235), fmt);
                     g.DrawPath(outline, path);

@@ -45,6 +45,8 @@ namespace PetitBuy
 
         private sealed class FakeDesktop : IDesktop
         {
+            public readonly HashSet<int> Registered = new HashSet<int>();
+
             public IntPtr ForegroundWindow()
             {
                 return _foreground;
@@ -72,12 +74,17 @@ namespace PetitBuy
 
             public bool Register(IntPtr h, int id, int modifiers, Keys key)
             {
-                return key != Keys.F11;
+                if (key == Keys.None)
+                {
+                    throw new InvalidOperationException("unbound shortcut passed to Register");
+                }
+
+                return key != Keys.F11 && Registered.Add(id);
             }
 
             public bool Unregister(IntPtr h, int id)
             {
-                return true;
+                return Registered.Remove(id);
             }
         }
 
@@ -280,6 +287,164 @@ namespace PetitBuy
             }
         }
 
+        // 在测试程序集内提供组词内容，走正式版的编辑、绘制和光标代码，不向桌面发送按键。
+        private sealed partial class Editor
+        {
+            public void BeginIme()
+            {
+                SendMessage(Handle, 0x10D, IntPtr.Zero, IntPtr.Zero);
+                SendMessage(Handle, 0x10F, IntPtr.Zero, (IntPtr)0x8);
+            }
+
+            public void FinishIme(string result)
+            {
+                if (result.Length != 0)
+                {
+                    CommitImeResult(result);
+                }
+
+                SendMessage(Handle, 0x10E, IntPtr.Zero, IntPtr.Zero);
+            }
+
+            public Color BackgroundAt(int index)
+            {
+                Point pos = GetPositionFromCharIndex(index);
+                using (var frame = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+                {
+                    using (var g = Graphics.FromImage(frame))
+                    {
+                        DrawFrame(g);
+                    }
+
+                    return frame.GetPixel(pos.X + 2, pos.Y + 1);
+                }
+            }
+
+            public bool CaretInSync()
+            {
+                Point pos;
+                return !Focused || (GetCaretPos(out pos) && !_lastCaret.IsEmpty && _lastCaret.Location == pos);
+            }
+        }
+
+        private void EditorUndoCases()
+        {
+            const string gaps = "甲\r\n\r\n乙\r\n\r\n丙";
+            Reset(gaps);
+            _editor.Focus();
+            _editor.ClearUndo();
+            _editor.Select(5, 1);
+            Type('\b');
+            Check(_editor.Text == "甲\r\n\r\n丙" && _editor.SelectionStart == 3 && _editor.CanUndo, "compact deletion is undoable");
+            _editor.Undo();
+            Check(_editor.Text == gaps && _session.Document.Text == gaps, "undo restores text and both blank rows");
+
+            string original = new string('林', 49) + "\r\n甲乙";
+            foreach (string action in new[] { "Backspace", "Delete", "Clear", "Selection" })
+            {
+                Reset(original);
+                _editor.ClearUndo();
+                _editor.Select(49, 0);
+                Type('山');
+                string accepted = _editor.Text;
+                int start = action == "Backspace" ? 52 : 50;
+                int length = action == "Clear" || action == "Selection" ? 2 : 0;
+                _editor.Select(start, length);
+                if (action == "Clear")
+                {
+                    SendMessage(_editor.Handle, 0x303, IntPtr.Zero, IntPtr.Zero);
+                }
+                else if (action == "Delete")
+                {
+                    SendMessage(_editor.Handle, 0x100, (IntPtr)Keys.Delete, IntPtr.Zero);
+                }
+                else
+                {
+                    Type('\b');
+                }
+
+                Check(_editor.CanUndo && _editor.Text == accepted && _editor.SelectionStart == start &&
+                    _editor.SelectionLength == length, "reject without touching selection or undo " + action);
+                _editor.Undo();
+                Check(_editor.Text == original && _session.Document.Text == original, "undo after rejected " + action);
+            }
+
+            LeaveEditor();
+        }
+
+        private void EmojiCases()
+        {
+            string prefix = new string('甲', 49);
+            foreach (string symbol in new[] { "👩‍💻", "👨‍👩‍👧‍👦", "👍🏻", "🇨🇳", "1️⃣", "e\u0301", "🏳️‍🌈", "🏴\U000E0067\U000E0062\U000E007F" })
+            {
+                Reset("");
+                _editor.PasteText(prefix + symbol + "明白了");
+                Check(_editor.Text == prefix + "\r\n" + symbol + "明白了" &&
+                    _editor.SelectionStart == _editor.TextLength && MessageRules.Fits(_editor.Text), "whole symbol " + symbol);
+            }
+
+            string flags = new string('甲', 48) + "🇨🇳";
+            Reset(flags + "🇫🇷");
+            Check(_editor.Text == flags + "\r\n🇫🇷", "flags split only between pairs");
+            Reset("保留选区");
+            _editor.Select(1, 2);
+            _editor.PasteText("新段\r\ne" + new string('\u0301', 51));
+            Check(_editor.Text == "保留选区" && _editor.SelectionStart == 1 && _editor.SelectionLength == 2,
+                "oversized single sequence rejects entire paste");
+        }
+
+        private void ImeCases()
+        {
+            const string text = "第一段\r\n今天好\r\n第三段";
+            Reset(text);
+            _editor.Focus();
+            _editor.Select(6, 2);
+            _editor.BeginIme();
+            Check(_editor.Text == text && _editor.AcceptedText == text && _session.Document.Text == text,
+                "preedit does not modify the document");
+            Check(_editor.BackgroundAt(6).ToArgb() == _paper.ToArgb(), "no highlight during IME composition");
+            _editor.FinishIme("");
+            Check(_editor.Text == text && _editor.SelectionStart == 6 && _editor.SelectionLength == 2,
+                "cancel keeps selection");
+            Check(!_editor.Focused || _editor.BackgroundAt(6).ToArgb() == _selection.ToArgb(),
+                "cancel restores ordinary selection color");
+            _editor.BeginIme();
+            _editor.FinishIme("你好");
+            Check(_editor.Text == "第一段\r\n今你好\r\n第三段" && _editor.SelectionStart == 8 &&
+                _editor.SelectionLength == 0 && _editor.CaretInSync(), "replace selection in second paragraph");
+            _editor.Undo();
+            Check(_editor.Text == text, "undo whole IME result");
+
+            Reset("甲乙");
+            _editor.Select(1, 0);
+            _editor.FinishIme("你好");
+            Check(_editor.BackgroundAt(1).ToArgb() == _paper.ToArgb() && _editor.SelectionLength == 0 &&
+                _editor.CaretInSync(), "result-only IME has no highlight");
+            _editor.FinishIme("世界");
+            Check(_editor.Text == "甲你好世界乙" && _editor.SelectionStart == 5 && _editor.CaretInSync(),
+                "consecutive results before suffix");
+            Check(_editor.BackgroundAt(3).ToArgb() == _paper.ToArgb(), "no highlight after consecutive commits");
+            _editor.Select(1, 0);
+            _editor.SelectedText = "测试";
+            Check(_editor.SelectionStart == 3 && _editor.CaretInSync(), "native replacement refreshes painted caret");
+
+            string full = new string('文', 50);
+            Reset(full);
+            _editor.Select(31, 1);
+            _editor.BeginIme();
+            _editor.FinishIme("中文");
+            Check(_editor.Text == full && _editor.SelectionStart == 31 && _editor.SelectionLength == 1,
+                "over-limit result keeps selection");
+            _editor.FinishIme("中");
+            Check(_editor.Text == full.Remove(31, 1).Insert(31, "中") && _editor.SelectionStart == 32 &&
+                _editor.CaretInSync(), "soft wrap and exact limit");
+            Reset("甲乙");
+            _editor.Select(1, 0);
+            Type('a');
+            Check(_editor.Text == "甲a乙" && _editor.SelectionStart == 2, "direct English input remains visible");
+            LeaveEditor();
+        }
+
         private void PasteBreakCases()
         {
             const string first = "今天刚开场，主持人就问我「你确定？！」";
@@ -344,7 +509,26 @@ namespace PetitBuy
             Check(File.ReadAllText(themeFile) == "Theme=Snow" && File.ReadAllText(keysFile).Contains("Stop=F5") && File.ReadAllText(timingFile).Contains("MessageMs=7500"), "never update legacy files");
             File.WriteAllText(SettingsStore.ConfigPath, "[Appearance]\r\nTheme=Snow\r\n[Hotkeys]\r\nStop=F6\r\nPlay=F6\r\n[Timing]\r\nEnterMs=750\r\nMessageMs=2500");
             var recovered = SettingsStore.Load();
-            Check(recovered.Stop == Keys.F8 && recovered.Play == Keys.F9 && recovered.Theme == 2 && recovered.Timing.Enter == 750, "conflicting keys do not reset unrelated settings");
+            Check(recovered.Stop == Keys.F6 && recovered.Play == Keys.None && recovered.Theme == 2 && recovered.Timing.Enter == 750, "conflicting keys do not reset unrelated settings");
+            File.WriteAllText(SettingsStore.ConfigPath, "Stop=bad\r\nPlay=F8\r\nMessageMs=8300\r\nEnterMs=bad");
+            recovered = SettingsStore.Load();
+            Check(recovered.Stop == Keys.None && recovered.Play == Keys.F8 && recovered.Timing.Message == 8300 &&
+                recovered.Timing.Enter == 500, "preserve explicit play and valid message interval");
+            File.WriteAllText(SettingsStore.ConfigPath, "Stop=F9\r\nMessageMs=9700\r\nEnterMs=760");
+            recovered = SettingsStore.Load();
+            Check(recovered.Play == Keys.None && recovered.Stop == Keys.F9 && recovered.Timing.Message == 2000 &&
+                recovered.Timing.Enter == 760, "preserve explicit stop and valid enter interval");
+            File.WriteAllText(SettingsStore.ConfigPath, "MessageMs=1500\r\nEnterMs=4100");
+            Check(SettingsStore.Load().Timing.Enter == 750, "enter interval limited by message interval");
+            File.WriteAllText(SettingsStore.ConfigPath, "MessageMs=1500\r\nEnterMs=200\r\nenterms=300");
+            recovered = SettingsStore.Load();
+            Check(recovered.Timing.Message == 1500 && recovered.Timing.Enter == 500, "duplicate affects only that setting");
+            File.WriteAllText(SettingsStore.ConfigPath, "Stop=Delete\r\nPlay=None");
+            using (var unbound = new MainForm())
+            {
+                Check(unbound.Handle != IntPtr.Zero && unbound._stopKey.Key == Keys.None && unbound._playKey.Key == Keys.None &&
+                    ((FakeDesktop)unbound._desktop).Registered.Count == 0, "no registrations on restart with unbound keys");
+            }
             File.WriteAllText(SettingsStore.ConfigPath, defaults);
             _theme = 0;
             ApplySkin();
@@ -354,8 +538,11 @@ namespace PetitBuy
         {
             Check(_stopKey.Key == Keys.F8 && _playKey.Key == Keys.F9, "hotkey defaults");
             Check(!HotkeyRules.Allowed(Keys.Enter) && !HotkeyRules.Allowed(Keys.Control | Keys.V) && !HotkeyRules.Allowed(Keys.ShiftKey), "reserved");
-            Check(Rebind(_stopKey, Keys.F9) != null && Rebind(_stopKey, Keys.F12) != null && _stopKey.Key == Keys.F8, "conflicts");
-            Check(Rebind(_stopKey, Keys.F11) != null && _stopKey.Bound && _stopKey.Key == Keys.F8, "occupied shortcut keeps original key");
+            Check(Rebind(_stopKey, Keys.F12) != null && _stopKey.Key == Keys.F8, "reserved key rejected");
+            Check(Rebind(_stopKey, Keys.F9) == null && !_stopKey.Bound && _stopKey.Key == Keys.None &&
+                _playKey.Bound && SettingsStore.Load().Stop == Keys.None, "conflict unbinds only edited action");
+            Check(Rebind(_stopKey, Keys.F8) == null && Rebind(_stopKey, Keys.F11) == null &&
+                !_stopKey.Bound && SettingsStore.Load().Stop == Keys.None, "occupied system shortcut unbinds");
             Keys custom = Keys.Shift | Keys.Control | Keys.F6;
             Check(Rebind(_stopKey, custom) == null, "rebind");
             Check(SettingsStore.Load().Stop == custom, "key reload");
@@ -881,6 +1068,20 @@ namespace PetitBuy
             Check(_stopKey.Key == Keys.F8, "reset stop");
             PopupRow(MouseButtons.Right, 200, 182, 200, 182);
             Check(_playKey.Key == Keys.F9, "reset play");
+            PopupRow(MouseButtons.Left, 200, 182, 200, 182);
+            int oldPlayId = _playKey.Id;
+            var del = Message.Create(Handle, 0x100, (IntPtr)Keys.Delete, IntPtr.Zero);
+            Check(ProcessCmdKey(ref del, Keys.Delete) && !((FakeDesktop)_desktop).Registered.Contains(oldPlayId) &&
+                !_settingsPanel.Listening && !_playKey.Bound && _playKey.Key == Keys.None &&
+                SettingsStore.Load().Play == Keys.None, "Del unbinds play");
+            RunShortcut(oldPlayId);
+            Check(!_session.Active && !_statusLabel.Text.Contains("未绑定"), "unbound key ignores queued hotkey");
+            Check(Rebind(_stopKey, Keys.None) == null && SettingsStore.Load().Stop == Keys.None &&
+                SettingsStore.Load().Play == Keys.None, "both unbound survive reload");
+            PopupRow(MouseButtons.Right, 200, 149, 200, 149);
+            PopupRow(MouseButtons.Right, 200, 182, 200, 182);
+            Check(_stopKey.Bound && _playKey.Bound && _stopKey.Key == Keys.F8 && _playKey.Key == Keys.F9,
+                "right click restores both unbound keys");
             PopupRow(MouseButtons.Left, 170, 61, 255, 61);
             Check(_intervals.Message == 9000, "slider message");
             PopupRow(MouseButtons.Left, 170, 97, 255, 97);
@@ -898,6 +1099,7 @@ namespace PetitBuy
             using (var locked = File.Open(SettingsStore.ConfigPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
                 Check(Rebind(_stopKey, Keys.F5) != null && _stopKey.Key == Keys.F8, "locked hotkey config");
+                Check(Rebind(_stopKey, Keys.None) != null && _stopKey.Bound && _stopKey.Key == Keys.F8, "failed save keeps key bound");
             }
 
             Reset("首段\r\n次段\r\n末段");
@@ -947,7 +1149,9 @@ namespace PetitBuy
             try
             {
                 OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, x, y, 0));
-                Check(!_session.EnterHeld && !_session.Active, "seek on release failure");
+                Check(!_session.EnterHeld && _session.Paused && _session.Index == 1 && _log.Last() == "enter-",
+                    "seek retries release and keeps progress");
+                OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, x, y, 0));
             }
             catch (Exception)
             {
@@ -1041,6 +1245,79 @@ namespace PetitBuy
             StopAndReset();
         }
 
+        private void AutoPauseCases()
+        {
+            const string text = "甲\r\n乙\r\n丙";
+            Reset(text);
+            TogglePlayback();
+            At(1000);
+            OnActivated(EventArgs.Empty);
+            Check(_session.Paused && !_playbackTimer.Enabled && _log.Count == 0, "activate pauses countdown immediately");
+            TogglePlayback();
+            At(5000);
+            OnActivated(EventArgs.Empty);
+            At(6000);
+            Check(_session.Paused && _session.Pending && _log.Count == 5, "activate before Enter keeps draft");
+            TogglePlayback();
+            At(5000);
+            OnActivated(EventArgs.Empty);
+            Check(_session.Paused && _session.Index == 1 && _log.Count == 7 && _log.Last() == "enter-",
+                "activate during Enter releases once");
+
+            TogglePlayback();
+            At(5000);
+            _settingsButton.PerformClick();
+            At(7500);
+            Check(_settingsPanel.Visible && _session.Paused && _session.Pending && _session.Index == 1 &&
+                !_playbackTimer.Enabled && _log.Count == 12, "open settings without activation pauses immediately");
+            _settingsPanel.Dismiss();
+            Wait(160);
+            Check(_session.Paused && !_settingsPanel.Visible && !_playbackTimer.Enabled, "dismiss does not resume");
+            _stopButton.PerformClick();
+            Check(!_session.Active && _session.Index == 0 && !_session.Sent.Any(x => x) && !_session.Pending &&
+                !_stopButton.Enabled && !_playbackTimer.Enabled && _scrollRail.Progress == 0, "stop resets playback");
+            Check(_editor.Enabled && !_editor.ReadOnly && _editor.Text == text && _statusLabel.Text == "共 3 段" &&
+                _playButton.Enabled && _scrollRail.FirstRow == 0, "stop returns to ready editor");
+            RunShortcut(_playKey.Id);
+            Check(_session.CountingDown && _session.Status.Contains("清空输入框"), "warn about discarded draft on next start");
+            At(5000);
+            Check(_log.LastIndexOf("clip:甲") == _log.Count - 5, "manual stop restarts from first message");
+            RunShortcut(_stopKey.Id);
+            Check(_statusLabel.Text == "共 3 段" && _editor.Enabled && !_editor.ReadOnly, "stop shortcut returns to editor");
+
+            Reset(text);
+            TogglePlayback();
+            TestClipboard.AfterCopy = delegate { OnActivated(EventArgs.Empty); };
+            try
+            {
+                At(5000);
+            }
+            finally
+            {
+                TestClipboard.AfterCopy = null;
+            }
+
+            Check(_session.Paused && _log.SequenceEqual(new[] { "clip:甲" }), "activation cancels in-flight paste");
+            _settingsPanel.OpenPanel();
+            Wait(280);
+            PopupRow(MouseButtons.Left, 295, 61, 295, 61);
+            foreach (Keys digit in new[] { Keys.D4, Keys.D0, Keys.D0, Keys.D0 })
+            {
+                _settingsPanel.NumberKey(digit);
+            }
+
+            using (var locked = File.Open(SettingsStore.ConfigPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                RunShortcut(_playKey.Id);
+                Check(_settingsPanel.Visible && _session.Paused && !_playbackTimer.Enabled,
+                    "failed settings save prevents hotkey resume");
+            }
+
+            _settingsPanel.Dismiss();
+            Wait(160);
+            StopAndReset();
+        }
+
         private void FaultCases()
         {
             for (int n = 0; n < 4; n++)
@@ -1048,18 +1325,12 @@ namespace PetitBuy
                 Reset("甲\r\n乙");
                 TogglePlayback();
                 _acceptedCount = n;
-                try
-                {
-                    At(5000);
-                }
-                catch (Exception ex)
-                {
-                    End(ex.Message);
-                }
+                At(5000);
 
                 Check(!_log.Contains("ctrl+") || _log.Contains("ctrl-"), "incomplete Ctrl release " + n);
                 Check(!_log.Contains("v+") || _log.Contains("v-"), "incomplete V release " + n);
-                Check(!_log.Contains("enter+") && !_playbackTimer.Enabled, "no Enter after incomplete paste " + n);
+                Check(!_log.Contains("enter+") && !_playbackTimer.Enabled && _session.Paused,
+                    "pause without Enter after incomplete paste " + n);
             }
 
             Reset("甲\r\n乙");
@@ -1078,7 +1349,7 @@ namespace PetitBuy
                 End(ex.Message);
             }
 
-            Check(_log.Last() == "enter-" && !_session.Active, "retry Enter release on pause");
+            Check(_log.Last() == "enter-" && _session.Paused && _session.Index == 1, "retry Enter release on pause");
             Reset("甲");
             TogglePlayback();
             At(5000);
@@ -1090,9 +1361,26 @@ namespace PetitBuy
             TogglePlayback();
             At(5000);
             At(5500);
-            _rejectReleases = 3;
+            _rejectReleases = 4;
             Pause();
-            Check(!_playbackTimer.Enabled && !_session.Active && _statusLabel.Text.Contains("手动松开回车"), "persistent Enter failure");
+            Check(!_playbackTimer.Enabled && _session.Paused && _session.EnterHeld &&
+                _statusLabel.Text.Contains("手动松开回车"), "persistent Enter failure");
+            TogglePlayback();
+            Check(_session.Paused && !_playbackTimer.Enabled && _log.Count == 6, "failed key release blocks resume");
+            TogglePlayback();
+            Check(!_session.Active && !_playbackTimer.Enabled && _log.Count == 7 && _log.Last() == "enter-" &&
+                _session.Index == 1, "retry releases only and completes last message");
+
+            Reset("甲\r\n乙");
+            TogglePlayback();
+            At(5000);
+            _acceptedCount = 0;
+            At(5500);
+            Check(_session.Paused && _session.Pending && !_session.EnterHeld && _log.Count == 5, "blocked Enter keeps draft");
+            TogglePlayback();
+            At(5000);
+            At(5120);
+            Check(_session.Index == 1 && _log.Count == 7, "retry Enter without duplicate paste");
             foreach (int blocked in new[]
             {
                 1,
@@ -1104,16 +1392,9 @@ namespace PetitBuy
                 TogglePlayback();
                 _acceptedCount = 2;
                 _rejectReleases = blocked;
-                try
-                {
-                    At(5000);
-                }
-                catch (Exception ex)
-                {
-                    End(ex.Message);
-                }
+                At(5000);
 
-                Check(_log.Count(x => x == "v+") == 1 && !_log.Contains("enter+") && !_session.Active, "no repeated paste " + blocked);
+                Check(_log.Count(x => x == "v+") == 1 && !_log.Contains("enter+") && _session.Paused, "no repeated paste " + blocked);
                 Check(_log.Contains("ctrl-") == (blocked < 4), "independent Ctrl release " + blocked);
                 Check(_statusLabel.Text.Contains("手动松开") == (blocked >= 2), "warn on stuck keys " + blocked);
             }
@@ -1170,6 +1451,9 @@ namespace PetitBuy
                         f.DocumentCases,
                         f.ConfigCases,
                         f.InputCases,
+                        f.EditorUndoCases,
+                        f.EmojiCases,
+                        f.ImeCases,
                         f.SettingsCases,
                         f.ThemeCases,
                         f.PlaybackCases,
@@ -1179,6 +1463,7 @@ namespace PetitBuy
                         f.UiCases,
                         f.ExtendedCases,
                         f.ReentrancyCases,
+                        f.AutoPauseCases,
                         f.FaultCases
                     })
                     {

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace PetitBuy
 {
@@ -56,6 +57,13 @@ namespace PetitBuy
                 for (int start = line; start < end;)
                 {
                     int cut = FindBreak(text, start, end, start != line);
+                    if (cut == start)
+                    {
+                        // 单个组合序列已超出整段容量，拒绝整次粘贴，不留下半个符号。
+                        caret = original;
+                        return null;
+                    }
+
                     result.Append(text, start, cut - start);
                     if (cut < end)
                     {
@@ -88,17 +96,80 @@ namespace PetitBuy
             return Closing.IndexOf(c) >= 0 || Sentence.IndexOf(c) >= 0 || Clause.IndexOf(c) >= 0 || c == '.';
         }
 
+        private static int Scalar(string text, int index)
+        {
+            return char.IsSurrogatePair(text, index) ? char.ConvertToUtf32(text, index) : text[index];
+        }
+
+        private static bool RegionalIndicator(int code)
+        {
+            return code >= 0x1F1E6 && code <= 0x1F1FF;
+        }
+
+        private static bool ExtendsSymbol(string text, int index, int code)
+        {
+            if ((code >= 0x1F3FB && code <= 0x1F3FF) || (code >= 0xE0020 && code <= 0xE007F) ||
+                (code >= 0xE0100 && code <= 0xE01EF))
+            {
+                return true;
+            }
+
+            UnicodeCategory category = CharUnicodeInfo.GetUnicodeCategory(text, index);
+            return category == UnicodeCategory.NonSpacingMark || category == UnicodeCategory.EnclosingMark ||
+                category == UnicodeCategory.SpacingCombiningMark;
+        }
+
+        // .NET Framework 的 StringInfo 会拆开部分旗帜和零宽连接符序列。
+        // 逐码点计费，整个符号能放下才推进断句位置。
+        private static bool TryConsumeSymbol(string text, int end, ref int position, ref int cost)
+        {
+            int i = position, total = cost;
+            int code = Scalar(text, i);
+            bool firstFlag = RegionalIndicator(code);
+            while (true)
+            {
+                total += Weight(text[i]);
+                if (total > Capacity)
+                {
+                    return false;
+                }
+
+                i += code > 0xFFFF ? 2 : 1;
+                if (i == end || (text[i] < 0x300 && code != 0x200D))
+                {
+                    break;
+                }
+
+                int next = Scalar(text, i);
+                if (code != 0x200D && next != 0x200D && !(firstFlag && RegionalIndicator(next)) &&
+                    !ExtendsSymbol(text, i, next))
+                {
+                    break;
+                }
+
+                firstFlag = false;
+                code = next;
+            }
+
+            position = i;
+            cost = total;
+            return true;
+        }
+
         // 目标约 22 个汉字。句末优先于逗号，逗号优先于空格，避免为几个字单独发一条。
         // 每轮最多向前看一条消息，偏移以 UTF-16 计，容量以 Unicode 码点计。
         private static int FindBreak(string text, int start, int end, bool continuation)
         {
             int p = start, cost = 0, best = 0, bestScore = int.MaxValue;
             int penalty = -1, lastSafe = 0, quoteDepth = 0;
-            while (p < end && cost + Weight(text[p]) <= Capacity)
+            while (p < end)
             {
                 char ch = text[p];
-                cost += Weight(ch);
-                p += char.IsSurrogatePair(text, p) ? 2 : 1;
+                if (!TryConsumeSymbol(text, end, ref p, ref cost))
+                {
+                    break;
+                }
+
                 if (p == end)
                 {
                     break;

@@ -65,28 +65,24 @@ namespace PetitBuy
             }
 
             string text;
-            Keys stop, play;
-            if (values.TryGetValue("Stop", out text) && Enum.TryParse(text, true, out stop) && HotkeyRules.Allowed(stop))
+            bool hasStop = TryReadKey(values, "Stop", ref result.Stop);
+            bool hasPlay = TryReadKey(values, "Play", ref result.Play);
+            if (result.Stop != Keys.None && result.Stop == result.Play)
             {
-                result.Stop = stop;
+                // 显式绑定优先于回退值。配置中两项都指定了同一个键时，保留第一项（停止）。
+                if (!hasStop && hasPlay)
+                {
+                    result.Stop = Keys.None;
+                }
+                else
+                {
+                    result.Play = Keys.None;
+                }
             }
 
-            if (values.TryGetValue("Play", out text) && Enum.TryParse(text, true, out play) && HotkeyRules.Allowed(play))
-            {
-                result.Play = play;
-            }
-
-            if (result.Stop == result.Play)
-            {
-                result.Stop = Keys.F8;
-                result.Play = Keys.F9;
-            }
-
-            int message, enter;
-            if (values.TryGetValue("MessageMs", out text) && int.TryParse(text, out message) && values.TryGetValue("EnterMs", out text) && int.TryParse(text, out enter))
-            {
-                result.Timing = new Intervals(message, enter);
-            }
+            int message = ReadInterval(values, "MessageMs", Intervals.MinMessage, Intervals.MaxMessage, Intervals.Defaults.Message);
+            int enter = ReadInterval(values, "EnterMs", Intervals.MinEnter, Intervals.MaxMessage / 2, Intervals.Defaults.Enter);
+            result.Timing = new Intervals(message, enter);
 
             if (values.TryGetValue("Theme", out text))
             {
@@ -99,6 +95,38 @@ namespace PetitBuy
             }
 
             return result;
+        }
+
+        private static bool TryReadKey(Dictionary<string, string> values, string name, ref Keys key)
+        {
+            string text;
+            Keys parsed;
+            if (!values.TryGetValue(name, out text) || !Enum.TryParse(text, true, out parsed))
+            {
+                return false;
+            }
+
+            // 旧版本允许绑定单独的 Delete，升级后释放它，避免拦截文本编辑。
+            if (parsed == Keys.Delete)
+            {
+                parsed = Keys.None;
+            }
+
+            if (parsed != Keys.None && !HotkeyRules.Allowed(parsed))
+            {
+                return false;
+            }
+
+            key = parsed;
+            return true;
+        }
+
+        private static int ReadInterval(Dictionary<string, string> values, string name, int min, int max, int fallback)
+        {
+            string text;
+            int value;
+            return values.TryGetValue(name, out text) && int.TryParse(text, out value) && value >= min && value <= max
+                ? value : fallback;
         }
 
         public static bool Save(Keys stop, Keys play, Intervals timing, int skinIndex)

@@ -208,6 +208,11 @@ namespace PetitBuy
                 int row = reset ? 0 : FirstRow;
                 _playbackRow = null;
                 PixelOffset = 0;
+                if (reset)
+                {
+                    Progress = _progressTo = 0;
+                }
+
                 ScrollNative(row);
                 _edit.RedrawView();
             }

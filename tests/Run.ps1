@@ -37,7 +37,8 @@ try {
         $sources += "$PSScriptRoot\Motion.cs"
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    & $compiler /nologo /platform:x64 /codepage:65001 /debug+ /target:exe "/main:$entry" "/out:$work\Check.exe" "/win32manifest:$work\Check.manifest" "/win32icon:$project\PetitBuy.ico" "/resource:$font,PetitBuy.PetitBuyUI.ttf,private" @sources
+    $optimization = if ($Motion) { '/optimize+' } else { '/optimize-' }
+    & $compiler /nologo /platform:x64 /codepage:65001 /debug+ $optimization /target:exe "/main:$entry" "/out:$work\Check.exe" "/win32manifest:$work\Check.manifest" "/win32icon:$project\PetitBuy.ico" "/resource:$font,PetitBuy.PetitBuyUI.ttf,private" @sources
     if ($LASTEXITCODE -ne 0) { throw 'Test build failed.' }
     & "$work\Check.exe"
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }

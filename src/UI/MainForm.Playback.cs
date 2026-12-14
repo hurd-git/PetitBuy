@@ -14,14 +14,18 @@ namespace PetitBuy
 
         private void HandlePlayRequest()
         {
-            _settingsPanel.Dismiss();
+            if (!_settingsPanel.Dismiss())
+            {
+                return;
+            }
+
             try
             {
                 TogglePlayback();
             }
             catch (Exception ex)
             {
-                End(ex.Message);
+                Pause(ex.Message);
             }
         }
 
@@ -64,11 +68,10 @@ namespace PetitBuy
             _limitTimer.Stop();
             _limitMotion.Stop();
             _session.Start();
-            _playbackTimer.Start();
             SyncPlaybackView(true);
         }
 
-        private void Pause()
+        private void Pause(string reason = null)
         {
             if (!_session.Active || _session.Paused)
             {
@@ -76,8 +79,9 @@ namespace PetitBuy
             }
 
             _playbackTimer.Stop();
-            _session.Pause();
-            SyncPlaybackView(false);
+            int previousIndex = _session.Index;
+            _session.Pause(reason);
+            SyncPlaybackView(previousIndex != _session.Index);
         }
 
         private void StopAndReset()
@@ -104,11 +108,7 @@ namespace PetitBuy
         private void SyncPlaybackView(bool follow)
         {
             _statusLabel.Text = _session.Status;
-            if (!_session.Active)
-            {
-                _playbackTimer.Stop();
-            }
-
+            _playbackTimer.Enabled = _session.Active && !_session.Paused;
             UpdatePlaybackControls();
             if (!_session.Active)
             {
@@ -116,7 +116,7 @@ namespace PetitBuy
             }
             else if (follow)
             {
-                ShowPosition();
+                ShowPosition(!_session.Paused);
             }
         }
 
@@ -131,10 +131,9 @@ namespace PetitBuy
             int previousIndex = _session.Index;
             string previousStatus = _session.Status;
             _session.Tick(Handle, _intervals);
-            if (_session.Mode == PlaybackMode.Idle || _session.Paused)
+            if (!_session.Active || _session.Paused)
             {
-                _playbackTimer.Stop();
-                SyncPlaybackView(false);
+                SyncPlaybackView(previousIndex != _session.Index);
                 return;
             }
 
@@ -228,6 +227,11 @@ namespace PetitBuy
                     {
                         return;
                     }
+                }
+
+                if (_session.EnterHeld)
+                {
+                    return;
                 }
 
                 if (!_session.Active)

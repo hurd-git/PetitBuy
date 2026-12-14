@@ -83,11 +83,6 @@ namespace PetitBuy
             private void RestoreRow(Field field, Binding binding)
             {
                 var form = OwnerForm;
-                if (form._playbackTimer.Enabled)
-                {
-                    form.Pause();
-                }
-
                 _editing = null;
                 _numeric = Field.None;
                 _feedback = null;
@@ -133,11 +128,6 @@ namespace PetitBuy
             private void BeginNumber(Field field)
             {
                 var form = OwnerForm;
-                if (form._playbackTimer.Enabled)
-                {
-                    form.Pause();
-                }
-
                 form.Activate();
                 Focus();
                 if (!Focused)
@@ -246,6 +236,11 @@ namespace PetitBuy
                 float t = Math.Max(0, Math.Min(1, (x - TrackLeft) / (TrackRight - TrackLeft)));
                 int lo = Minimum(_dragging), hi = Maximum(_dragging);
                 int next = t >= 1 ? hi : lo + 10 * (int)Math.Round(t * (hi - lo) / 10f);
+                if (next == Value(_dragging))
+                {
+                    return;
+                }
+
                 // Base each preview on the saved pair so dragging back restores the Enter delay.
                 _preview = OwnerForm._intervals.With(_dragging == Field.Message, next);
                 _dirty = true;
@@ -319,11 +314,6 @@ namespace PetitBuy
                     _feedback = null;
                     if (pt.X >= TrackLeft - 9 && pt.X <= TrackRight + 10)
                     {
-                        if (OwnerForm._playbackTimer.Enabled)
-                        {
-                            OwnerForm.Pause();
-                        }
-
                         _overTime = _dragging = _downTime;
                         Capture = true;
                         DragValue(pt.X);

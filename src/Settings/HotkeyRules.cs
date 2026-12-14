@@ -12,6 +12,11 @@ namespace PetitBuy
 
         public static bool Allowed(Keys key)
         {
+            if (key == Keys.Delete)
+            {
+                return false;
+            }
+
             var code = key & Keys.KeyCode;
             return code >= Keys.Back && (int)code <= 254 && Enum.IsDefined(typeof(Keys), code) && !Modifier(code) && code != Keys.F12 && code != Keys.Escape && code != Keys.Return && key != (Keys.Control | Keys.V) && (key & ~(Keys.KeyCode | Keys.Shift | Keys.Control | Keys.Alt)) == 0;
         }
