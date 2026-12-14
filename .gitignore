@@ -1,0 +1,24 @@
+# Local archive and release output
+/old/
+/docs/
+/images/
+/tests/MotionPreview.png
+/PetitBuy.exe
+/PetitBuy.pdb
+[Bb]in/
+[Oo]bj/
+.vs/
+*.user
+*.suo
+TestResults/
+
+# Per-user settings and temporary files from atomic saves
+/config.ini
+/config.ini.*.tmp
+/hotkeys.ini
+/timing.ini
+/theme.ini
+
+# Only the bundled open font belongs in the repository.
+*.ttf
+!/assets/fonts/PetitBuyUI.ttf

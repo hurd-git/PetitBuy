@@ -1,0 +1,61 @@
+name: Windows compatibility
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compatibility-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: x64 app on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Windows and .NET Framework
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          $release = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' Release
+          "$($os.Caption) $($os.Version), $env:PROCESSOR_ARCHITECTURE, Framework release $release" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
+          if ($release -lt 528040 -or ![Environment]::Is64BitOperatingSystem) { throw 'Requires x64 support and .NET Framework 4.8+' }
+      - name: Build against .NET Framework 4.8 and run regressions
+        shell: pwsh
+        run: ./tests/Run.ps1 -UseMSBuild
+
+  deliver:
+    name: Package tested source
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Archive only files in the tested commit
+        run: |
+          git archive --prefix=PetitBuy/ --format=zip -o PetitBuy-source.zip "$GITHUB_SHA"
+          sha256sum PetitBuy-source.zip > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PetitBuy-source-${{ github.sha }}
+          path: |
+            PetitBuy-source.zip
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
