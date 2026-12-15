@@ -12,7 +12,7 @@ namespace PetitBuy
         };
         private bool _seeking;
 
-        private void HandlePlayRequest()
+        private void HandlePlayRequest(bool fromShortcut = false)
         {
             if (!_settingsPanel.Dismiss())
             {
@@ -21,7 +21,7 @@ namespace PetitBuy
 
             try
             {
-                TogglePlayback();
+                TogglePlayback(fromShortcut);
             }
             catch (Exception ex)
             {
@@ -46,7 +46,7 @@ namespace PetitBuy
             Invalidate(true);
         }
 
-        private void TogglePlayback()
+        private void TogglePlayback(bool fromShortcut = false)
         {
             if (_session.Active && !_session.Paused)
             {
@@ -67,7 +67,7 @@ namespace PetitBuy
 
             _limitTimer.Stop();
             _limitMotion.Stop();
-            _session.Start();
+            _session.Start(fromShortcut);
             SyncPlaybackView(true);
         }
 

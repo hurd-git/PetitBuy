@@ -12,7 +12,7 @@ namespace PetitBuy
         private sealed partial class SettingsPanel : Control
         {
             private readonly Motion _animation, _rowMotion;
-            private readonly float[] _hoverLevel = new float[4], _pushLevel = new float[4];
+            private readonly float[] _hoverLevel = new float[3], _pushLevel = new float[3];
             private long _lastRowFrame;
             private bool _dirty;
             private readonly Stopwatch _elapsed = new Stopwatch();
@@ -71,8 +71,8 @@ namespace PetitBuy
             private void ReleaseFrames()
             {
                 _rowMotion.Stop();
-                Array.Clear(_hoverLevel, 0, 4);
-                Array.Clear(_pushLevel, 0, 4);
+                Array.Clear(_hoverLevel, 0, _hoverLevel.Length);
+                Array.Clear(_pushLevel, 0, _pushLevel.Length);
                 if (_backdrop != null)
                 {
                     _backdrop.Dispose();
@@ -201,13 +201,12 @@ namespace PetitBuy
                 float dt = (now - _lastRowFrame) * 1000f / Stopwatch.Frequency;
                 _lastRowFrame = now;
                 bool moving = false, changed = false;
-                for (int k = 0; k < 4; k++)
+                for (int k = 0; k < _hoverLevel.Length; k++)
                 {
-                    bool time = k < 2;
-                    var field = k == 0 ? Field.Message : Field.Enter;
-                    var item = k == 2 ? OwnerForm._stopKey : OwnerForm._playKey;
-                    float down = (time ? _dragging == field || _downTime == field : _pressed == item) ? 1 : 0;
-                    float hot = (down > 0 || (time ? _overTime == field : _hover == item)) ? 1 : 0;
+                    bool time = k == 0;
+                    var item = k == 1 ? OwnerForm._stopKey : OwnerForm._playKey;
+                    float down = (time ? _dragging || _downTime : _pressed == item) ? 1 : 0;
+                    float hot = (down > 0 || (time ? _overTime : _hover == item)) ? 1 : 0;
                     float h = AnimatedButton.Approach(_hoverLevel[k], hot, dt / 60);
                     float p = AnimatedButton.Approach(_pushLevel[k], down, dt / (down > 0 ? 45 : 90));
                     changed |= h != _hoverLevel[k] || p != _pushLevel[k];
@@ -259,7 +258,7 @@ namespace PetitBuy
                 _amount = _exit = 0;
                 _outside = _closing = false;
                 _preview = OwnerForm._intervals;
-                _numeric = _dragging = _overTime = _downTime = Field.None;
+                _numeric = _dragging = _overTime = _downTime = false;
                 _hover = _pressed = _editing = null;
                 _feedback = null;
                 Cursor = Cursors.Default;
@@ -282,7 +281,7 @@ namespace PetitBuy
                     return false;
                 }
 
-                _dragging = _downTime = Field.None;
+                _dragging = _downTime = false;
                 Capture = false;
                 _editing = _pressed = null;
                 if (Focused)
@@ -302,14 +301,14 @@ namespace PetitBuy
 
             public void CancelEdit()
             {
-                if (!Listening && _numeric == Field.None && _dragging == Field.None && _downTime == Field.None && _pressed == null)
+                if (!Listening && !_numeric && !_dragging && !_downTime && _pressed == null)
                 {
                     return;
                 }
 
                 _pressed = null;
                 _editing = null;
-                _numeric = _dragging = _downTime = Field.None;
+                _numeric = _dragging = _downTime = false;
                 _preview = OwnerForm._intervals;
                 _pressedButton = MouseButtons.None;
                 Capture = false;

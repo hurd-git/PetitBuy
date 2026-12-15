@@ -7,7 +7,7 @@
 <p align="center"><strong>《星布谷地》梗力收购文案发送小助手</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.2-54a3ff?style=flat-square" alt="版本 1.0.2">
+  <img src="https://img.shields.io/badge/version-1.0.3-54a3ff?style=flat-square" alt="版本 1.0.3">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-24292f?style=flat-square" alt="平台 Windows 10 和 11（64 位）">
   <a href="https://dotnet.microsoft.com/zh-cn/download/dotnet-framework/net48"><img src="https://img.shields.io/badge/.NET-Framework%204.8-512bd4?style=flat-square&amp;logo=dotnet" alt=".NET Framework 4.8"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL%203.0-44b549?style=flat-square" alt="许可证 GNU GPL 3.0"></a>
@@ -17,13 +17,19 @@
 
 1. [下载 PetitBuy.exe](https://github.com/hurd-git/PetitBuy/releases/latest/download/PetitBuy.exe)，双击打开。
 2. 把整篇故事粘贴到 PetitBuy 里。
-3. 点右下角的 ▶ 或按 **F9**。趁着 **5 秒倒计时**，切回游戏，点一下聊天输入框，大功告成！
+3. 点右下角的 ▶，在 **3 秒**内切回游戏，点一下聊天输入框。也可以先点好游戏聊天框，再按 **F9**，这样只需等 **1.5 秒**。
 
-倒计时结束后，PetitBuy 就会按顺序发消息，默认每 2 秒发一条。
+倒计时结束后，PetitBuy 会粘贴第一条，等 0.5 秒再按回车。默认每 3 秒发一条。
 
-切回 PetitBuy 或打开设置时，发送会自动暂停。按 **F9** 从原处继续。想重新编辑，就点 **■** 或按 **F8**，文案还在，进度回到开头。
+粘贴后只会在原窗口按回车。发送时如果焦点短暂切走，程序会在 100 毫秒内重试，切回来就能接着发。连续失败会自动暂停，进度会保留。
+
+切回 PetitBuy 或打开设置时，发送会立即暂停。按 **F9** 从原处继续。想重新编辑，就点 **■** 或按 **F8**，文案还在，进度回到开头。
 
 > **切到其他应用前，先按暂停。** 下一条消息可能会发到你切换过去的窗口。发送时也会替换剪贴板里的内容。
+
+<p align="center">
+  <img src="assets/PetitBuy-preview.png" width="720" alt="PetitBuy 浅色主题界面，展示分段文案、发送进度和播放按钮">
+</p>
 
 ## 可能遇到的问题
 
@@ -33,7 +39,7 @@ A：有，一条最多写 50 个汉字，中文标点也算。只写英文字母
 
 **Q：我想调节发送间隔怎么办？**
 
-A：点右上角的齿轮，把「消息间隔」调大。比如填 `3000`，就是每 3 秒发一条。
+A：点右上角的齿轮，把「消息间隔」调到 1500～7000 毫秒之间。右键点击这一行可以恢复默认的 3 秒。
 
 **Q：快捷键怎么调整呀？**
 

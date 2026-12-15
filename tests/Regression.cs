@@ -486,43 +486,41 @@ namespace PetitBuy
             var themeFile = Path.Combine(folder, "theme.ini");
             Check(File.Exists(SettingsStore.ConfigPath) && Directory.GetFiles(folder, "*.ini").Length == 1, "only config.ini created");
             string defaults = File.ReadAllText(SettingsStore.ConfigPath);
-            Check(defaults.Contains("Stop=F8") && defaults.Contains("Play=F9") && defaults.Contains("MessageMs=2000") && defaults.Contains("EnterMs=500") && defaults.Contains("Theme=Dark"), "complete default config");
+            Check(defaults.Contains("Stop=F8") && defaults.Contains("Play=F9") && defaults.Contains("MessageMs=3000") && !defaults.Contains("EnterMs=") && defaults.Contains("Theme=Dark"), "complete default config");
             File.Delete(SettingsStore.ConfigPath);
             File.WriteAllText(keysFile, "Stop=F5\r\nPlay=F6");
             File.WriteAllText(timingFile, "MessageMs=7500\r\nEnterMs=900");
             File.WriteAllText(themeFile, "Theme=Snow");
             using (var migrated = new MainForm())
             {
-                Check(File.Exists(SettingsStore.ConfigPath) && migrated._stopKey.Key == Keys.F5 && migrated._playKey.Key == Keys.F6 && migrated._intervals.Message == 7500 && migrated._intervals.Enter == 900 && _theme == 2, "migrate all legacy files");
+                Check(File.Exists(SettingsStore.ConfigPath) && migrated._stopKey.Key == Keys.F5 && migrated._playKey.Key == Keys.F6 && migrated._intervals.Message == 7000 && _theme == 2, "migrate all legacy files");
                 migrated.CycleTheme();
                 var saved = SettingsStore.Load();
-                Check(saved.Theme == 0 && saved.Timing.Enter == 900 && saved.Play == Keys.F6, "new config wins over legacy");
-                Check(migrated.SaveIntervals(new Intervals(3250, 1500)) && migrated.Rebind(migrated._stopKey, Keys.F7) == null, "update settings");
+                Check(saved.Theme == 0 && saved.Timing.Message == 7000 && saved.Play == Keys.F6, "new config wins over legacy");
+                Check(migrated.SaveIntervals(new Intervals(3250)) && migrated.Rebind(migrated._stopKey, Keys.F7) == null, "update settings");
                 migrated.CycleTheme();
             }
 
             using (var restored = new MainForm())
             {
-                Check(restored._stopKey.Key == Keys.F7 && restored._playKey.Key == Keys.F6 && restored._intervals.Message == 3250 && restored._intervals.Enter == 1500 && _theme == 1, "all settings survive restart together");
+                Check(restored._stopKey.Key == Keys.F7 && restored._playKey.Key == Keys.F6 && restored._intervals.Message == 3250 && _theme == 1, "all settings survive restart together");
             }
 
             Check(File.ReadAllText(themeFile) == "Theme=Snow" && File.ReadAllText(keysFile).Contains("Stop=F5") && File.ReadAllText(timingFile).Contains("MessageMs=7500"), "never update legacy files");
             File.WriteAllText(SettingsStore.ConfigPath, "[Appearance]\r\nTheme=Snow\r\n[Hotkeys]\r\nStop=F6\r\nPlay=F6\r\n[Timing]\r\nEnterMs=750\r\nMessageMs=2500");
             var recovered = SettingsStore.Load();
-            Check(recovered.Stop == Keys.F6 && recovered.Play == Keys.None && recovered.Theme == 2 && recovered.Timing.Enter == 750, "conflicting keys do not reset unrelated settings");
+            Check(recovered.Stop == Keys.F6 && recovered.Play == Keys.None && recovered.Theme == 2 && recovered.Timing.Message == 2500, "conflicting keys do not reset unrelated settings");
             File.WriteAllText(SettingsStore.ConfigPath, "Stop=bad\r\nPlay=F8\r\nMessageMs=8300\r\nEnterMs=bad");
             recovered = SettingsStore.Load();
-            Check(recovered.Stop == Keys.None && recovered.Play == Keys.F8 && recovered.Timing.Message == 8300 &&
-                recovered.Timing.Enter == 500, "preserve explicit play and valid message interval");
-            File.WriteAllText(SettingsStore.ConfigPath, "Stop=F9\r\nMessageMs=9700\r\nEnterMs=760");
+            Check(recovered.Stop == Keys.None && recovered.Play == Keys.F8 && recovered.Timing.Message == 7000, "clamp legacy high interval");
+            File.WriteAllText(SettingsStore.ConfigPath, "Stop=F9\r\nMessageMs=1000\r\nEnterMs=760");
             recovered = SettingsStore.Load();
-            Check(recovered.Play == Keys.None && recovered.Stop == Keys.F9 && recovered.Timing.Message == 2000 &&
-                recovered.Timing.Enter == 760, "preserve explicit stop and valid enter interval");
-            File.WriteAllText(SettingsStore.ConfigPath, "MessageMs=1500\r\nEnterMs=4100");
-            Check(SettingsStore.Load().Timing.Enter == 750, "enter interval limited by message interval");
-            File.WriteAllText(SettingsStore.ConfigPath, "MessageMs=1500\r\nEnterMs=200\r\nenterms=300");
+            Check(recovered.Play == Keys.None && recovered.Stop == Keys.F9 && recovered.Timing.Message == 1500, "clamp legacy low interval");
+            File.WriteAllText(SettingsStore.ConfigPath, "MessageMs=2250\r\nEnterMs=4100");
             recovered = SettingsStore.Load();
-            Check(recovered.Timing.Message == 1500 && recovered.Timing.Enter == 500, "duplicate affects only that setting");
+            Check(recovered.Timing.Message == 2250, "ignore legacy Enter delay");
+            Check(SettingsStore.Save(recovered.Stop, recovered.Play, recovered.Timing, recovered.Theme) &&
+                !File.ReadAllText(SettingsStore.ConfigPath).Contains("EnterMs="), "remove legacy Enter delay on save");
             File.WriteAllText(SettingsStore.ConfigPath, "Stop=Delete\r\nPlay=None");
             using (var unbound = new MainForm())
             {
@@ -547,37 +545,14 @@ namespace PetitBuy
             Check(Rebind(_stopKey, custom) == null, "rebind");
             Check(SettingsStore.Load().Stop == custom, "key reload");
             Check(Rebind(_stopKey, Keys.F8) == null, "restore key");
-            foreach (int m in new[]
+            foreach (int m in new[] { 0, 1499, 1500, 1501, 2000, 6999, 7000, 7001, int.MaxValue })
             {
-                0,
-                999,
-                1000,
-                1001,
-                2000,
-                8999,
-                9000,
-                9001,
-                int.MaxValue
-            })
-            {
-                foreach (int e in new[]
-                {
-                    0,
-                    100,
-                    501,
-                    1000,
-                    4500,
-                    int.MaxValue
-                })
-                {
-                    var pair = new Intervals(m, e);
-                    Check(pair.Message == Math.Min(9000, Math.Max(1000, m)) && pair.Enter == Math.Min(pair.Message / 2, Math.Max(100, e)), "bounds");
-                }
+                Check(new Intervals(m).Message == Math.Min(7000, Math.Max(1500, m)), "bounds " + m);
             }
 
-            Check(SaveIntervals(new Intervals(8999, 4499)) && SettingsStore.Load().Timing.Enter == 4499, "write & reload");
+            Check(SaveIntervals(new Intervals(6999)) && SettingsStore.Load().Timing.Message == 6999, "write & reload");
             File.WriteAllText(SettingsStore.ConfigPath, "MessageMs=oops\r\nEnterMs=-200");
-            Check(SettingsStore.Load().Timing.Message == 2000 && SettingsStore.Load().Timing.Enter == 500, "bad configuration");
+            Check(SettingsStore.Load().Timing.Message == 3000, "bad configuration");
             SaveIntervals(Intervals.Defaults);
         }
 
@@ -630,49 +605,77 @@ namespace PetitBuy
         {
             foreach (var p in new[]
             {
-                new Intervals(1000, 100),
-                new Intervals(2000, 500),
-                new Intervals(9000, 4500),
-                new Intervals(1001, 500)
+                new Intervals(1500),
+                Intervals.Defaults,
+                new Intervals(7000),
+                new Intervals(1501)
             })
             {
                 _intervals = p;
                 Reset("甲\r\n乙");
                 TogglePlayback();
-                At(4999);
+                At(2999);
                 Check(_log.Count == 0 && _editor.ReadOnly && !_editor.Enabled, "countdown");
-                At(5000);
-                At(4999 + p.Enter);
+                At(3000);
+                Check(_session.Pending && _log.Count == 5, "first paste at 3000 ms");
+                At(3499);
                 Check(string.Join(",", _log) == "clip:甲,ctrl+,v+,v-,ctrl-", "paste order");
-                At(5000 + p.Enter);
-                At(5119 + p.Enter);
+                At(3500);
+                Check(_session.EnterHeld, "first Enter at 3500 ms");
+                At(3619);
                 Check(_session.EnterHeld && _session.Index == 0, "Enter hold");
-                At(5120 + p.Enter);
-                At(4999 + p.Message);
+                At(3620);
+                At(2999 + p.Message);
                 Check(!_session.EnterHeld && _session.Index == 1 && _log.Last() == "enter-", "Enter release");
-                At(5000 + p.Message);
+                At(3000 + p.Message);
                 Check(_session.Pending && _log[7] == "clip:乙", "full period " + p.Message);
-                At(4999 + p.Message + p.Enter);
+                At(3499 + p.Message);
                 Check(!_session.EnterHeld, "no early Enter");
-                At(5000 + p.Message + p.Enter);
+                At(3500 + p.Message);
                 Check(_session.EnterHeld, "second Enter");
-                At(5120 + p.Message + p.Enter);
+                At(3620 + p.Message);
                 Check(!_stopButton.Enabled && !_editor.ReadOnly && _session.Index == 2 && !_session.Active && !_playbackTimer.Enabled, "finish");
             }
 
             _intervals = Intervals.Defaults;
             Reset("甲\r\n乙");
             RunShortcut(_playKey.Id);
-            At(5000);
+            Check(_session.Status.StartsWith("1.5 秒"), "shortcut countdown label");
+            At(500);
+            Check(_session.Status.StartsWith("1 秒"), "shortcut one second left");
+            At(1499);
+            Check(_session.Status.StartsWith("0.5 秒") && _log.Count == 0, "no early shortcut paste");
+            At(1500);
+            Check(_session.Pending && _log.Count == 5, "shortcut paste at 1500 ms");
+            At(1999);
+            Check(!_session.EnterHeld, "shortcut keeps full paste delay");
+            At(2000);
+            Check(_session.EnterHeld && _log.Count == 6, "shortcut Enter at 2000 ms");
+            At(2120);
+            RunShortcut(_playKey.Id);
+            Check(_session.Paused && _session.Index == 1, "shortcut pauses immediately");
+            RunShortcut(_playKey.Id);
+            At(1499);
+            Check(_log.Count == 7, "no early shortcut resume");
+            At(1500);
+            Check(_session.Pending && _log[7] == "clip:乙", "shortcut resumes next message at 1500 ms");
+            StopAndReset();
+
+            Reset("甲\r\n乙");
+            RunShortcut(_playKey.Id);
+            At(1500);
             Pause();
             Check(_session.Pending && _session.Paused && !_playbackTimer.Enabled && _stopButton.Enabled, "pause after paste");
             TogglePlayback();
             _foreground = IntPtr.Zero;
-            At(5000);
+            At(3000);
+            At(3100);
             Check(_session.Paused && _log.Count == 5, "reject missing window");
             _foreground = (IntPtr)11;
-            TogglePlayback();
-            At(5000);
+            RunShortcut(_playKey.Id);
+            At(1499);
+            Check(_log.Count == 5, "shortcut preserves pending draft during countdown");
+            At(1500);
             Check(_session.EnterHeld && _log.Count == 6, "resume no duplicate paste");
             Pause();
             Check(_session.Index == 1 && _session.Paused && _log.Last() == "enter-", "pause during hold");
@@ -680,90 +683,206 @@ namespace PetitBuy
             Check(!_session.Active && _session.Index == 0 && !_stopButton.Enabled, "stop hotkey");
             Reset("甲\r\n乙");
             TogglePlayback();
-            At(5000);
-            At(5500);
+            At(3000);
+            At(3500);
             StopAndReset();
             Check(!_session.EnterHeld && _log.Last() == "enter-" && _session.Index == 0 && !_session.Pending, "stop during hold");
             Reset("甲");
             TogglePlayback();
             _modifier = 17;
-            At(5000);
+            At(3000);
+            At(3100);
             Check(_session.Paused && _log.Count == 0, "modifier");
             Reset("甲");
             TogglePlayback();
             _foreground = (IntPtr)901;
-            At(5000);
-            At(5500);
+            At(3000);
+            At(3500);
             Check(!_session.Paused && _session.EnterHeld && _session.PasteWindow == (IntPtr)901, "accept arbitrary foreground");
             Reset("甲");
             TogglePlayback();
             _foreground = Handle;
-            At(5000);
+            At(3000);
             Check(_session.Paused && _log.Count == 0, "self target");
             Reset("甲");
             TogglePlayback();
-            At(5000);
+            At(3000);
             _foreground = (IntPtr)22;
-            At(5010);
+            At(3010);
+            At(3500);
+            At(3600);
             Check(_session.Paused && !_session.EnterHeld, "focus loss");
             Reset("甲");
             TogglePlayback();
-            At(5000);
-            At(5500);
-            At(5620);
+            At(3000);
+            At(3500);
+            At(3620);
             TogglePlayback();
             Check(_session.Index == 0 && _session.Active, "replay");
             StopAndReset();
         }
 
+        private void TransientInputCases()
+        {
+            IntPtr game = (IntPtr)11, other = (IntPtr)13;
+            Reset("甲\r\n乙");
+            TogglePlayback();
+            At(3000);
+            _foreground = IntPtr.Zero;
+            At(3010);
+            _foreground = other;
+            At(3500);
+            At(3515);
+            Check(!_session.Paused && _session.Pending && _log.Count == 5, "hold draft through transient focus loss");
+            _foreground = game;
+            At(3530);
+            Check(_session.EnterHeld && _log.Count == 6 && _log.Last() == "enter+", "resume draft once");
+            _modifier = 16;
+            At(3650);
+            Check(!_session.EnterHeld && _log.Last() == "enter-", "modifier cannot block key up");
+            _modifier = 0;
+            int nextPaste = 3030 + _intervals.Message;
+            At(nextPaste - 1);
+            Check(_log.Count == 7, "delay next paste after recovery");
+            _foreground = other;
+            At(nextPaste);
+            Check(!_session.Paused && _log.Count == 7, "ignore transient window between messages");
+            _foreground = game;
+            At(nextPaste + 15);
+            Check(_session.PasteWindow == game && _log.Count == 12, "paste only after foreground returns");
+            _modifier = 17;
+            At(nextPaste + 515);
+            Check(!_session.Paused && !_session.EnterHeld, "defer Enter with Ctrl down");
+            _modifier = 0;
+            At(nextPaste + 530);
+            At(nextPaste + 650);
+            Check(!_session.Active && _log.Count(x => x == "enter+") == 2, "recover final Enter");
+
+            Reset("甲");
+            TogglePlayback();
+            _foreground = IntPtr.Zero;
+            At(3000);
+            _foreground = game;
+            TestClipboard.Busy = true;
+            try
+            {
+                At(3010);
+                At(3020);
+            }
+            finally
+            {
+                TestClipboard.Busy = false;
+            }
+            Check(!_session.Paused && _log.Count == 0, "no key while clipboard busy");
+            At(3030);
+            At(3529);
+            Check(_session.Pending && _log.Count == 5, "recovered paste starts full Enter delay");
+            At(3530);
+            At(3650);
+            Check(!_session.Active && _log.Count == 7, "clipboard recovered without duplicate");
+
+            Reset("甲");
+            TogglePlayback();
+            TestClipboard.AfterCopy = delegate { _foreground = other; };
+            try
+            {
+                At(3000);
+            }
+            finally
+            {
+                TestClipboard.AfterCopy = null;
+            }
+            At(3020);
+            Check(!_session.Paused && _log.Count == 1, "no paste into temporary window");
+            _foreground = game;
+            At(3030);
+            Check(_session.Pending && _session.PasteWindow == game && _log.Count(x => x == "v+") == 1, "recover in original window");
+            _foreground = other;
+            At(3530);
+            Pause();
+            _foreground = game;
+            At(3650);
+            Check(_session.Paused && _session.Pending && !_log.Contains("enter+"), "manual pause cancels automatic recovery");
+            StopAndReset();
+
+            Reset("甲\r\n乙");
+            TogglePlayback();
+            At(3000);
+            At(3500);
+            At(3620);
+            _foreground = other;
+            nextPaste = 3000 + _intervals.Message;
+            At(nextPaste - 15);
+            At(nextPaste);
+            Check(_session.Pending && _session.PasteWindow == other, "pre-confirmed window has no extra wait");
+            StopAndReset();
+
+            Reset("甲\r\n乙");
+            TogglePlayback();
+            At(3000);
+            At(3500);
+            At(3620);
+            _foreground = other;
+            At(nextPaste);
+            Check(!_session.Pending && _log.Count == 7, "new window needs confirmation");
+            At(nextPaste + 15);
+            Check(_session.Pending && _session.PasteWindow == other, "confirm on next tick");
+            StopAndReset();
+        }
+
         private void TargetCases()
         {
+            int nextPaste = 3000 + _intervals.Message;
             IntPtr a = (IntPtr)11, b = (IntPtr)13;
             Reset("甲\r\n乙");
             TogglePlayback();
-            At(4900);
+            At(2900);
             _foreground = b;
-            At(5000);
+            At(3000);
             Check(_session.Pending && _session.PasteWindow == b && _log.Count == 5, "follow foreground at countdown end");
-            At(5500);
-            At(5620);
+            At(3500);
+            At(3620);
             _foreground = a;
-            At(6000);
+            At(4000);
             Check(!_session.Paused && _session.Index == 1 && _log.Count == 7, "no early paste on switch");
-            At(7000);
+            At(nextPaste);
             Check(_session.Pending && _session.PasteWindow == a && _log[7] == "clip:乙", "follow new foreground on next paste");
-            At(7500);
-            At(7620);
+            At(nextPaste + 500);
+            At(nextPaste + 620);
             Check(!_session.Active && _session.Index == 2 && _log.Count(x => x == "enter+") == 2, "finish across windows");
             Reset("甲\r\n乙");
             TogglePlayback();
-            At(5000);
+            At(3000);
             _foreground = b;
-            At(5400);
+            At(3400);
+            At(3500);
+            At(3600);
             Check(_session.Paused && _session.Pending && _session.Index == 0 && !_log.Contains("enter+"), "no Enter in another window");
             TogglePlayback();
-            At(4999);
+            At(2999);
             Check(_log.Count == 5, "resume still waits");
-            At(5000);
+            At(3000);
             Check(_log.Count == 10 && _log[5] == "clip:甲" && _session.PasteWindow == b && !_session.EnterHeld, "paste current message in new window");
-            At(5499);
+            At(3499);
             Check(!_session.EnterHeld, "fresh delay after switch");
-            At(5500);
-            At(5620);
+            At(3500);
+            At(3620);
             Check(_session.Index == 1 && _log.Count(x => x == "enter+") == 1, "send once after retry");
             Reset("甲");
             TogglePlayback();
-            At(5000);
+            At(3000);
             _foreground = b;
-            At(5500);
+            At(3500);
+            At(3600);
             _foreground = a;
             TogglePlayback();
-            At(5000);
+            At(3000);
             Check(_session.EnterHeld && _log.Count(x => x == "ctrl+") == 1, "same draft no duplicate");
             Reset("甲");
             TogglePlayback();
             _foreground = IntPtr.Zero;
-            At(5000);
+            At(3000);
+            At(3100);
             Check(_session.Paused && _log.Count == 0, "no foreground");
             Reset("甲");
             TogglePlayback();
@@ -773,36 +892,37 @@ namespace PetitBuy
             };
             try
             {
-                At(5000);
+                At(3000);
             }
             finally
             {
                 TestClipboard.AfterCopy = null;
             }
 
+            At(3100);
             Check(_session.Paused && !_session.Pending && _log.SequenceEqual(new[] { "clip:甲" }), "lost focus before paste");
             Reset("甲");
             TogglePlayback();
-            At(5000);
+            At(3000);
             _foreground = Handle;
-            At(5500);
+            At(3500);
             Check(_session.Paused && _session.Pending && !_log.Contains("enter+"), "no Enter into self");
             Reset("甲\r\n乙");
             TogglePlayback();
-            At(5000);
-            At(5500);
+            At(3000);
+            At(3500);
             _foreground = b;
-            At(5510);
+            At(3510);
             Check(!_session.EnterHeld && _log.Last() == "enter-" && _session.Index == 1, "always release Enter on focus loss");
-            At(7000);
+            At(nextPaste);
             Check(!_session.Paused && _session.Pending && _session.PasteWindow == b && _log[7] == "clip:乙", "continue after Enter in other window");
             Reset("甲\r\n乙");
             TogglePlayback();
-            At(5000);
-            At(5500);
-            At(5620);
+            At(3000);
+            At(3500);
+            At(3620);
             _foreground = Handle;
-            At(7000);
+            At(nextPaste);
             Check(_session.Paused && _session.Index == 1 && !_log.Contains("clip:乙"), "do not paste into self mid-session");
             StopAndReset();
         }
@@ -1053,22 +1173,22 @@ namespace PetitBuy
         private void ExtendedCases()
         {
             Reset("测试文本\r\n第二段");
-            SaveIntervals(new Intervals(8100, 3010));
+            SaveIntervals(new Intervals(6500));
             Rebind(_stopKey, Keys.F5);
             Rebind(_playKey, Keys.F6);
             _settingsPanel.OpenPanel();
             Wait(280);
-            PopupRow(MouseButtons.Right, 210, 61, 210, 97);
-            Check(_intervals.Message == 8100 && _intervals.Enter == 3010, "right release outside");
-            PopupRow(MouseButtons.Right, 210, 61, 210, 61);
-            Check(_intervals.Message == 2000 && _intervals.Enter == 1000, "reset message");
-            PopupRow(MouseButtons.Right, 210, 97, 210, 97);
-            Check(_intervals.Enter == 500, "reset Enter");
-            PopupRow(MouseButtons.Right, 200, 149, 200, 149);
+            PopupRow(MouseButtons.Right, 210, 68, 210, 97);
+            Check(_intervals.Message == 6500, "right release outside");
+            PopupRow(MouseButtons.Right, 210, 68, 210, 68);
+            Check(_intervals.Message == 3000, "reset message");
+            PopupRow(MouseButtons.Left, 295, 97, 295, 97);
+            Check(!_settingsPanel.NumberKey(Keys.D1), "no Enter delay editor");
+            PopupRow(MouseButtons.Right, 200, 136, 200, 136);
             Check(_stopKey.Key == Keys.F8, "reset stop");
-            PopupRow(MouseButtons.Right, 200, 182, 200, 182);
+            PopupRow(MouseButtons.Right, 200, 176, 200, 176);
             Check(_playKey.Key == Keys.F9, "reset play");
-            PopupRow(MouseButtons.Left, 200, 182, 200, 182);
+            PopupRow(MouseButtons.Left, 200, 176, 200, 176);
             int oldPlayId = _playKey.Id;
             var del = Message.Create(Handle, 0x100, (IntPtr)Keys.Delete, IntPtr.Zero);
             Check(ProcessCmdKey(ref del, Keys.Delete) && !((FakeDesktop)_desktop).Registered.Contains(oldPlayId) &&
@@ -1078,22 +1198,22 @@ namespace PetitBuy
             Check(!_session.Active && !_statusLabel.Text.Contains("未绑定"), "unbound key ignores queued hotkey");
             Check(Rebind(_stopKey, Keys.None) == null && SettingsStore.Load().Stop == Keys.None &&
                 SettingsStore.Load().Play == Keys.None, "both unbound survive reload");
-            PopupRow(MouseButtons.Right, 200, 149, 200, 149);
-            PopupRow(MouseButtons.Right, 200, 182, 200, 182);
+            PopupRow(MouseButtons.Right, 200, 136, 200, 136);
+            PopupRow(MouseButtons.Right, 200, 176, 200, 176);
             Check(_stopKey.Bound && _playKey.Bound && _stopKey.Key == Keys.F8 && _playKey.Key == Keys.F9,
                 "right click restores both unbound keys");
-            PopupRow(MouseButtons.Left, 170, 61, 255, 61);
-            Check(_intervals.Message == 9000, "slider message");
-            PopupRow(MouseButtons.Left, 170, 97, 255, 97);
-            Check(_intervals.Enter == 4500, "slider Enter");
-            PopupRow(MouseButtons.Left, 170, 61, 139, 61);
-            Check(_intervals.Message == 1000 && _intervals.Enter == 500, "slider clamp");
+            PopupRow(MouseButtons.Left, 170, 68, 255, 68);
+            Check(_intervals.Message == 7000, "slider message");
+            PopupRow(MouseButtons.Left, 255, 97, 139, 97);
+            Check(_intervals.Message == 7000, "no Enter delay slider");
+            PopupRow(MouseButtons.Left, 170, 68, 139, 68);
+            Check(_intervals.Message == 1500, "slider clamp");
             _settingsPanel.Dismiss();
             Wait(165);
             SaveIntervals(Intervals.Defaults);
             using (var locked = File.Open(SettingsStore.ConfigPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
-                Check(!SaveIntervals(new Intervals(7100, 500)) && _intervals.Message == 2000, "locked timing config");
+                Check(!SaveIntervals(new Intervals(6900)) && _intervals.Message == 3000, "locked timing config");
             }
 
             using (var locked = File.Open(SettingsStore.ConfigPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
@@ -1104,13 +1224,13 @@ namespace PetitBuy
 
             Reset("首段\r\n次段\r\n末段");
             TogglePlayback();
-            At(5000);
+            At(3000);
             int x = (int)(Width - 150 * UiScale), y = (int)(Height - 16 * UiScale);
             OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, x, y, 0));
             OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, x, y, 0));
             Check(_session.Paused && _session.Index == 2 && _session.ClearDraft && !_session.Pending, "seek after paste");
             TogglePlayback();
-            At(5000);
+            At(3000);
             Check(_log.Contains("clip:末段") && !_log.Contains("enter+"), "seek paste before enter");
             StopAndReset();
             Reset(string.Join("\r\n", Enumerable.Range(1, 1200).Select(n => "第" + n + "段，离开谷地的火红辣椒，笃定又孤独。")));
@@ -1143,8 +1263,8 @@ namespace PetitBuy
             ApplySkin();
             Reset("甲\r\n乙");
             TogglePlayback();
-            At(5000);
-            At(5500);
+            At(3000);
+            At(3500);
             _acceptedCount = 0;
             try
             {
@@ -1182,7 +1302,7 @@ namespace PetitBuy
             };
             try
             {
-                At(5000);
+                At(3000);
             }
             finally
             {
@@ -1199,7 +1319,7 @@ namespace PetitBuy
             };
             try
             {
-                At(5000);
+                At(3000);
             }
             finally
             {
@@ -1216,7 +1336,7 @@ namespace PetitBuy
             };
             try
             {
-                At(5000);
+                At(3000);
             }
             finally
             {
@@ -1224,7 +1344,9 @@ namespace PetitBuy
                 _modifier = 0;
             }
 
-            Check(_session.Paused && _log.SequenceEqual(new[] { "clip:丁" }), "modifier pressed during clipboard write");
+            Check(!_session.Paused && _log.SequenceEqual(new[] { "clip:丁" }), "modifier defers paste during clipboard write");
+            At(3100);
+            Check(_session.Pending && _log.Count(x => x == "v+") == 1, "retry after modifier release");
             StopAndReset();
             Reset("丙");
             TogglePlayback();
@@ -1234,7 +1356,7 @@ namespace PetitBuy
             };
             try
             {
-                At(5000);
+                At(3000);
             }
             finally
             {
@@ -1254,20 +1376,20 @@ namespace PetitBuy
             OnActivated(EventArgs.Empty);
             Check(_session.Paused && !_playbackTimer.Enabled && _log.Count == 0, "activate pauses countdown immediately");
             TogglePlayback();
-            At(5000);
+            At(3000);
             OnActivated(EventArgs.Empty);
-            At(6000);
+            At(4000);
             Check(_session.Paused && _session.Pending && _log.Count == 5, "activate before Enter keeps draft");
             TogglePlayback();
-            At(5000);
+            At(3000);
             OnActivated(EventArgs.Empty);
             Check(_session.Paused && _session.Index == 1 && _log.Count == 7 && _log.Last() == "enter-",
                 "activate during Enter releases once");
 
             TogglePlayback();
-            At(5000);
+            At(3000);
             _settingsButton.PerformClick();
-            At(7500);
+            At(5500);
             Check(_settingsPanel.Visible && _session.Paused && _session.Pending && _session.Index == 1 &&
                 !_playbackTimer.Enabled && _log.Count == 12, "open settings without activation pauses immediately");
             _settingsPanel.Dismiss();
@@ -1280,7 +1402,7 @@ namespace PetitBuy
                 _playButton.Enabled && _scrollRail.FirstRow == 0, "stop returns to ready editor");
             RunShortcut(_playKey.Id);
             Check(_session.CountingDown && _session.Status.Contains("清空输入框"), "warn about discarded draft on next start");
-            At(5000);
+            At(1500);
             Check(_log.LastIndexOf("clip:甲") == _log.Count - 5, "manual stop restarts from first message");
             RunShortcut(_stopKey.Id);
             Check(_statusLabel.Text == "共 3 段" && _editor.Enabled && !_editor.ReadOnly, "stop shortcut returns to editor");
@@ -1290,7 +1412,7 @@ namespace PetitBuy
             TestClipboard.AfterCopy = delegate { OnActivated(EventArgs.Empty); };
             try
             {
-                At(5000);
+                At(3000);
             }
             finally
             {
@@ -1300,7 +1422,7 @@ namespace PetitBuy
             Check(_session.Paused && _log.SequenceEqual(new[] { "clip:甲" }), "activation cancels in-flight paste");
             _settingsPanel.OpenPanel();
             Wait(280);
-            PopupRow(MouseButtons.Left, 295, 61, 295, 61);
+            PopupRow(MouseButtons.Left, 295, 68, 295, 68);
             foreach (Keys digit in new[] { Keys.D4, Keys.D0, Keys.D0, Keys.D0 })
             {
                 _settingsPanel.NumberKey(digit);
@@ -1325,7 +1447,7 @@ namespace PetitBuy
                 Reset("甲\r\n乙");
                 TogglePlayback();
                 _acceptedCount = n;
-                At(5000);
+                At(3000);
 
                 Check(!_log.Contains("ctrl+") || _log.Contains("ctrl-"), "incomplete Ctrl release " + n);
                 Check(!_log.Contains("v+") || _log.Contains("v-"), "incomplete V release " + n);
@@ -1335,8 +1457,8 @@ namespace PetitBuy
 
             Reset("甲\r\n乙");
             TogglePlayback();
-            At(5000);
-            At(5500);
+            At(3000);
+            At(3500);
             _acceptedCount = 0;
             try
             {
@@ -1352,15 +1474,15 @@ namespace PetitBuy
             Check(_log.Last() == "enter-" && _session.Paused && _session.Index == 1, "retry Enter release on pause");
             Reset("甲");
             TogglePlayback();
-            At(5000);
-            At(5500);
+            At(3000);
+            At(3500);
             _rejectReleases = 1;
             StopAndReset();
             Check(_log.Last() == "enter-" && !_session.EnterHeld, "retry Enter release on stop");
             Reset("甲");
             TogglePlayback();
-            At(5000);
-            At(5500);
+            At(3000);
+            At(3500);
             _rejectReleases = 4;
             Pause();
             Check(!_playbackTimer.Enabled && _session.Paused && _session.EnterHeld &&
@@ -1373,13 +1495,13 @@ namespace PetitBuy
 
             Reset("甲\r\n乙");
             TogglePlayback();
-            At(5000);
+            At(3000);
             _acceptedCount = 0;
-            At(5500);
+            At(3500);
             Check(_session.Paused && _session.Pending && !_session.EnterHeld && _log.Count == 5, "blocked Enter keeps draft");
             TogglePlayback();
-            At(5000);
-            At(5120);
+            At(3000);
+            At(3120);
             Check(_session.Index == 1 && _log.Count == 7, "retry Enter without duplicate paste");
             foreach (int blocked in new[]
             {
@@ -1392,7 +1514,7 @@ namespace PetitBuy
                 TogglePlayback();
                 _acceptedCount = 2;
                 _rejectReleases = blocked;
-                At(5000);
+                At(3000);
 
                 Check(_log.Count(x => x == "v+") == 1 && !_log.Contains("enter+") && _session.Paused, "no repeated paste " + blocked);
                 Check(_log.Contains("ctrl-") == (blocked < 4), "independent Ctrl release " + blocked);
@@ -1402,13 +1524,14 @@ namespace PetitBuy
             _rejectReleases = 0;
             Reset("甲\r\n乙");
             TogglePlayback();
-            At(5000);
-            At(5500);
-            At(5620);
+            At(3000);
+            At(3500);
+            At(3620);
             TestClipboard.Busy = true;
             try
             {
-                At(7000);
+                At(3000 + _intervals.Message);
+                At(3100 + _intervals.Message);
             }
             catch (Exception ex)
             {
@@ -1423,7 +1546,7 @@ namespace PetitBuy
             _foreground = (IntPtr)901;
             TogglePlayback();
             Check(_session.Index == 1, "lost position after busy clipboard");
-            At(5000);
+            At(3000);
             Check(_log.LastIndexOf("clip:乙") == _log.Count - 5, "resuming repeats sent text");
             Check(_session.PasteWindow == _foreground && _session.Pending, "busy clipboard resume in different foreground");
             StopAndReset();
@@ -1458,6 +1581,7 @@ namespace PetitBuy
                         f.ThemeCases,
                         f.PlaybackCases,
                         f.TargetCases,
+                        f.TransientInputCases,
                         f.DisplayCases,
                         f.MinimizeCases,
                         f.UiCases,

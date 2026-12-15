@@ -15,16 +15,22 @@ namespace PetitBuy
     // 暂停保留段号和草稿，停止清零，自然结束保留完成进度。三者共用按键释放逻辑。
     internal sealed class PlaybackSession
     {
-        private const int CountdownMs = 5000;
+        private const int ButtonCountdownMs = 3000;
+        private const int ShortcutCountdownMs = 1500;
+        private const int EnterDelayMs = 500;
         private const int EnterHoldMs = 120;
+        // 仅在预定输入时点仍受阻时限时复核，正常发送不预留额外等待。
+        private const int RetryLimitMs = 100;
         private readonly IDesktop _desktop;
         private readonly IPlaybackClock _clock;
         private readonly KeyboardSender _keyboard;
         private long _nextPasteAt, _enterAt;
+        private long _retryUntil;
+        private IntPtr _lastWindow, _previousForeground, _retryWindow;
         // -1 表示没有待提交的粘贴。拖动进度只改变 Index，保留草稿段号以提示用户清空输入框。
         private int _draftIndex = -1;
         private bool _checkInputOnStart;
-        private int _lastCountdown;
+        private int _countdownStepMs, _lastCountdownMs;
         private bool _inTick;
         private int _generation;
         public MessageDocument Document { get; private set; }
@@ -103,7 +109,7 @@ namespace PetitBuy
             Status = ReadyStatus;
         }
 
-        public void Start()
+        public void Start(bool fromShortcut)
         {
             if (Sent.Length == 0 || (Active && !Paused))
             {
@@ -124,15 +130,27 @@ namespace PetitBuy
 
             _generation++;
             Mode = PlaybackMode.Countdown;
-            _lastCountdown = 0;
-            _nextPasteAt = _enterAt = CountdownMs;
+            _lastCountdownMs = 0;
+            _countdownStepMs = fromShortcut ? 500 : 1000;
+            _nextPasteAt = _enterAt = fromShortcut ? ShortcutCountdownMs : ButtonCountdownMs;
+            _lastWindow = _previousForeground = IntPtr.Zero;
+            ClearWait();
             _clock.Restart();
-            Status = CountdownStatus(CountdownMs / 1000);
+            UpdateCountdown(0);
         }
 
-        private string CountdownStatus(int seconds)
+        private void UpdateCountdown(long now)
         {
-            return seconds + (ClearDraft || _checkInputOnStart ? " 秒 · 请清空输入框" : " 秒后开始 · 切到目标窗口");
+            int remaining = (int)(_nextPasteAt - now);
+            int displayMs = ((remaining + _countdownStepMs - 1) / _countdownStepMs) * _countdownStepMs;
+            if (_lastCountdownMs == displayMs)
+            {
+                return;
+            }
+
+            _lastCountdownMs = displayMs;
+            string seconds = (displayMs / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+            Status = seconds + (ClearDraft || _checkInputOnStart ? " 秒 · 请清空输入框" : " 秒后开始 · 切到目标窗口");
         }
 
         public void Seek(int index)
@@ -223,6 +241,7 @@ namespace PetitBuy
         internal void MarkSent()
         {
             Sent[Index++] = true;
+            _lastWindow = PasteWindow;
             _draftIndex = -1;
             PasteWindow = IntPtr.Zero;
             if (Index == Sent.Length)
@@ -262,58 +281,46 @@ namespace PetitBuy
             long now = _clock.ElapsedMilliseconds;
             if (CountingDown && now < _nextPasteAt)
             {
-                int seconds = (int)((_nextPasteAt - now + 999) / 1000);
-                if (_lastCountdown != seconds)
+                UpdateCountdown(now);
+                return;
+            }
+
+            IntPtr window = _desktop.ForegroundWindow();
+            bool confirmed = window == _previousForeground;
+            _previousForeground = window;
+
+            if (window == ownWindow && window != IntPtr.Zero)
+            {
+                Pause(Pending && !EnterHeld ? "请检查原窗口草稿" : "请切到目标窗口");
+                return;
+            }
+
+            // 松键不能等窗口恢复，也不能被修饰键或剪贴板阻塞。
+            if (EnterHeld)
+            {
+                if (now >= _enterAt || window != PasteWindow)
                 {
-                    _lastCountdown = seconds;
-                    Status = CountdownStatus(seconds);
+                    FinishEnter();
                 }
 
                 return;
             }
 
-            IntPtr window = _desktop.ForegroundWindow();
-            if (!CanAdvanceInWindow(window, ownWindow))
-            {
-                return;
-            }
-
+            // 只在需要输入时处理短暂失焦，段间和粘贴后的等待期间不因单帧变化暂停。
             if (now < (Pending ? _enterAt : _nextPasteAt))
             {
                 return;
             }
 
-            if (_desktop.HasModifiers())
+            if (window == IntPtr.Zero)
             {
-                Pause();
+                WaitForInput("未找到前台窗口");
                 return;
-            }
-
-            if (Pending)
-            {
-                AdvanceEnter(timing);
-            }
-            else
-            {
-                Paste(window, timing.Enter);
-            }
-        }
-
-        private bool CanAdvanceInWindow(IntPtr window, IntPtr ownWindow)
-        {
-            if (window == IntPtr.Zero || window == ownWindow)
-            {
-                Pause();
-                if (Active && !Pending)
-                {
-                    Status = "已暂停 · 请切到目标窗口";
-                }
-
-                return false;
             }
 
             if (CountingDown)
             {
+                // 手动继续允许改换窗口。自动重试必须回到原窗口。
                 if (!Pending || PasteWindow != window)
                 {
                     _draftIndex = -1;
@@ -322,48 +329,92 @@ namespace PetitBuy
                 Mode = PlaybackMode.Playing;
             }
 
-            // Follow the foreground between messages. Once pasted, only its original
-            // window can receive Enter. A new target needs a fresh paste on resume.
-            if (Pending && PasteWindow != window)
+            if (Pending && window != PasteWindow)
             {
-                if (EnterHeld)
-                {
-                    FinishEnter();
-                    return false;
-                }
+                WaitForInput("请切回原窗口");
+                return;
+            }
 
-                Pause();
-                Status = "已暂停 · 请检查原窗口草稿";
+            if (_retryWindow != IntPtr.Zero && window != _retryWindow)
+            {
+                WaitForInput("目标窗口已切换");
+                return;
+            }
+
+            // 段间一直在采样。回到上次发送的窗口可立即继续，换窗则需连续两次采样一致。
+            // 通常在下一段到期前就已确认，恰好在发送时切换才需要等下一次 Tick。
+            if (!Pending && _lastWindow != IntPtr.Zero && window != _lastWindow && !confirmed)
+            {
+                WaitForInput("前台窗口正在切换");
+                return;
+            }
+
+            if (!InputReady(window))
+            {
+                return;
+            }
+
+            if (Pending)
+            {
+                PressEnter(timing);
+            }
+            else
+            {
+                Paste(window);
+            }
+        }
+
+        // 复用播放计时器，下次 Tick 立即复核。连续失败时切换原因也不延长重试时间。
+        private void WaitForInput(string reason)
+        {
+            long now = _clock.ElapsedMilliseconds;
+            if (_retryUntil == 0)
+            {
+                _retryUntil = now + RetryLimitMs;
+            }
+            else if (now >= _retryUntil)
+            {
+                Pause(reason);
+            }
+        }
+
+        private void ClearWait()
+        {
+            _retryUntil = 0;
+            _retryWindow = IntPtr.Zero;
+        }
+
+        private bool InputReady(IntPtr window)
+        {
+            if (_desktop.HasModifiers())
+            {
+                _retryWindow = window;
+                WaitForInput("请松开修饰键");
+                return false;
+            }
+
+            if (_desktop.ForegroundWindow() != window)
+            {
+                _retryWindow = window;
+                WaitForInput("目标窗口已切换");
                 return false;
             }
 
             return true;
         }
 
-        private void AdvanceEnter(Intervals timing)
+        private void PressEnter(Intervals timing)
         {
-            if (EnterHeld)
-            {
-                FinishEnter();
-                return;
-            }
-
-            if (_desktop.ForegroundWindow() != PasteWindow)
-            {
-                Pause();
-                return;
-            }
-
             _keyboard.Press(KeyboardInput.Enter(false));
             EnterHeld = true;
+            ClearWait();
             long pressedAt = _clock.ElapsedMilliseconds;
             _enterAt = pressedAt + EnterHoldMs;
-            // 消息间隔按相邻两次回车按下计算。下一段粘贴后还要等 Enter 毫秒，
-            // 所以这里提前安排粘贴，按键保持时间也不能再累加到完整周期上。
-            _nextPasteAt = pressedAt + timing.Message - timing.Enter;
+            // 相邻两次回车按下相隔一个消息周期，提前 500 毫秒粘贴下一段。
+            _nextPasteAt = pressedAt + timing.Message - EnterDelayMs;
         }
 
-        private void Paste(IntPtr window, int delay)
+        private void Paste(IntPtr window)
         {
             string message = Document.Messages[Index];
             if (!MessageRules.Fits(message))
@@ -384,8 +435,8 @@ namespace PetitBuy
             {
                 if (original == _generation && Mode == PlaybackMode.Playing)
                 {
-                    Pause();
-                    Status = "剪贴板不可用 · 已暂停在第 " + (Index + 1) + " 段";
+                    _retryWindow = window;
+                    WaitForInput("剪贴板被占用");
                 }
 
                 return;
@@ -396,9 +447,9 @@ namespace PetitBuy
                 return;
             }
 
-            if (_desktop.ForegroundWindow() != window || _desktop.HasModifiers())
+            // 写入期间可能已失焦。恢复时重新写入，且只能粘贴到原窗口。
+            if (!InputReady(window))
             {
-                Pause();
                 return;
             }
 
@@ -406,9 +457,10 @@ namespace PetitBuy
             _checkInputOnStart = true;
             _keyboard.PasteChord();
             _checkInputOnStart = false;
+            ClearWait();
             PasteWindow = window;
             _draftIndex = Index;
-            _enterAt = _clock.ElapsedMilliseconds + delay;
+            _enterAt = _clock.ElapsedMilliseconds + EnterDelayMs;
             Status = "已粘贴第 " + (Index + 1) + " 段，等待回车";
         }
     }

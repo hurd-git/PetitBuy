@@ -40,7 +40,10 @@ namespace PetitBuy
 
         public void WriteClipboard(string message)
         {
-            Clipboard.SetText(message);
+            // 由播放计时器分次重试，避免剪贴板被占用时在 UI 线程内同步等待。
+            var data = new DataObject();
+            data.SetText(message, TextDataFormat.UnicodeText);
+            Clipboard.SetDataObject(data, true, 0, 0);
         }
 
         public bool Register(IntPtr handle, int id, int modifiers, Keys key)

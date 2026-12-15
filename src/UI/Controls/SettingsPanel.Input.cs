@@ -9,16 +9,10 @@ namespace PetitBuy
     {
         private sealed partial class SettingsPanel
         {
-            private const float RowLeft = 63, RowWidth = 274, MessageY = 61, EnterY = 97, StopY = 149, PlayY = 182;
+            private const float RowLeft = 63, RowWidth = 274, MessageY = 68, StopY = 136, PlayY = 176;
+            private const float TimeHeight = 36, KeyHeight = 34;
             private const float TrackLeft = 139, TrackRight = 255, CapWidth = 59, ValueLeft = 326 - CapWidth, CapCenter = ValueLeft + CapWidth / 2;
-            private enum Field
-            {
-                None,
-                Message,
-                Enter
-            }
-
-            private Field _numeric, _dragging, _overTime, _downTime;
+            private bool _numeric, _dragging, _overTime, _downTime;
             private Intervals _preview;
             private string _digits;
             private bool _fresh;
@@ -61,12 +55,12 @@ namespace PetitBuy
 
             private Binding Hit(PointF pt)
             {
-                if (InRow(pt, StopY, 28))
+                if (InRow(pt, StopY, KeyHeight))
                 {
                     return OwnerForm._stopKey;
                 }
 
-                if (InRow(pt, PlayY, 28))
+                if (InRow(pt, PlayY, KeyHeight))
                 {
                     return OwnerForm._playKey;
                 }
@@ -74,17 +68,17 @@ namespace PetitBuy
                 return null;
             }
 
-            private static Field TimeHit(PointF pt)
+            private static bool TimeHit(PointF pt)
             {
-                return InRow(pt, MessageY, 31) ? Field.Message : InRow(pt, EnterY, 31) ? Field.Enter : Field.None;
+                return InRow(pt, MessageY, TimeHeight);
             }
 
             // The right button restores only the row on which it was pressed and released.
-            private void RestoreRow(Field field, Binding binding)
+            private void RestoreRow(Binding binding)
             {
                 var form = OwnerForm;
                 _editing = null;
-                _numeric = Field.None;
+                _numeric = false;
                 _feedback = null;
                 if (binding != null)
                 {
@@ -92,28 +86,11 @@ namespace PetitBuy
                 }
                 else
                 {
-                    bool message = field == Field.Message;
-                    int value = message ? Intervals.Defaults.Message : Intervals.Defaults.Enter;
-                    form.SaveIntervals(form._intervals.With(message, value));
+                    form.SaveIntervals(Intervals.Defaults);
                 }
 
                 _preview = form._intervals;
                 Redraw();
-            }
-
-            private static int Minimum(Field field)
-            {
-                return field == Field.Message ? Intervals.MinMessage : Intervals.MinEnter;
-            }
-
-            private int Maximum(Field field)
-            {
-                return field == Field.Message ? Intervals.MaxMessage : _preview.MaxEnter;
-            }
-
-            private int Value(Field field)
-            {
-                return field == Field.Message ? _preview.Message : _preview.Enter;
             }
 
             private bool Commit(Intervals next)
@@ -125,7 +102,7 @@ namespace PetitBuy
                 return ok;
             }
 
-            private void BeginNumber(Field field)
+            private void BeginNumber()
             {
                 var form = OwnerForm;
                 form.Activate();
@@ -137,8 +114,8 @@ namespace PetitBuy
                     return;
                 }
 
-                _numeric = field;
-                _digits = Value(field).ToString();
+                _numeric = true;
+                _digits = _preview.Message.ToString();
                 _fresh = true;
                 _feedback = null;
                 Redraw();
@@ -146,14 +123,13 @@ namespace PetitBuy
 
             private bool FinishNumber()
             {
-                if (_numeric == Field.None)
+                if (!_numeric)
                 {
                     return true;
                 }
 
                 int value;
-                var field = _numeric;
-                _numeric = Field.None;
+                _numeric = false;
                 if (!int.TryParse(_digits, out value))
                 {
                     _preview = OwnerForm._intervals;
@@ -161,12 +137,12 @@ namespace PetitBuy
                     return true;
                 }
 
-                return Commit(OwnerForm._intervals.With(field == Field.Message, value));
+                return Commit(new Intervals(value));
             }
 
             public bool NumberKey(Keys key)
             {
-                if (_numeric == Field.None)
+                if (!_numeric)
                 {
                     return false;
                 }
@@ -200,10 +176,10 @@ namespace PetitBuy
                     int n;
                     if (!int.TryParse(_digits, out n))
                     {
-                        n = Value(_numeric);
+                        n = _preview.Message;
                     }
 
-                    _digits = Math.Min(Maximum(_numeric), Math.Max(Minimum(_numeric), n + (code == Keys.Up ? 1 : -1))).ToString();
+                    _digits = Math.Min(Intervals.MaxMessage, Math.Max(Intervals.MinMessage, n + (code == Keys.Up ? 1 : -1))).ToString();
                 }
                 else
                 {
@@ -225,7 +201,7 @@ namespace PetitBuy
                 }
 
                 int value;
-                _preview = int.TryParse(_digits, out value) ? OwnerForm._intervals.With(_numeric == Field.Message, value) : OwnerForm._intervals;
+                _preview = int.TryParse(_digits, out value) ? new Intervals(value) : OwnerForm._intervals;
                 _fresh = false;
                 Redraw();
                 return true;
@@ -234,29 +210,28 @@ namespace PetitBuy
             private void DragValue(float x)
             {
                 float t = Math.Max(0, Math.Min(1, (x - TrackLeft) / (TrackRight - TrackLeft)));
-                int lo = Minimum(_dragging), hi = Maximum(_dragging);
+                int lo = Intervals.MinMessage, hi = Intervals.MaxMessage;
                 int next = t >= 1 ? hi : lo + 10 * (int)Math.Round(t * (hi - lo) / 10f);
-                if (next == Value(_dragging))
+                if (next == _preview.Message)
                 {
                     return;
                 }
 
-                // Base each preview on the saved pair so dragging back restores the Enter delay.
-                _preview = OwnerForm._intervals.With(_dragging == Field.Message, next);
+                _preview = new Intervals(next);
                 _dirty = true;
                 AnimateRows();
             }
 
-            private void SetHover(Binding item, Field field)
+            private void SetHover(Binding item, bool overTime)
             {
-                if (_hover == item && field == _overTime)
+                if (_hover == item && overTime == _overTime)
                 {
                     return;
                 }
 
                 _hover = item;
-                _overTime = field;
-                Cursor = item == null && field == Field.None ? Cursors.Default : LinkCursor;
+                _overTime = overTime;
+                Cursor = item == null && !overTime ? Cursors.Default : LinkCursor;
                 AnimateRows();
             }
 
@@ -269,7 +244,7 @@ namespace PetitBuy
                 }
 
                 var pt = Logical(e.Location);
-                if (_dragging != Field.None)
+                if (_dragging)
                 {
                     DragValue(pt.X);
                     return;
@@ -281,7 +256,7 @@ namespace PetitBuy
             protected override void OnMouseLeave(EventArgs e)
             {
                 base.OnMouseLeave(e);
-                SetHover(null, Field.None);
+                SetHover(null, false);
             }
 
             private MouseButtons _pressedButton;
@@ -308,7 +283,7 @@ namespace PetitBuy
                     _outside = !path.IsVisible(pt);
                 }
 
-                if (_downTime != Field.None && e.Button == MouseButtons.Left)
+                if (_downTime && e.Button == MouseButtons.Left)
                 {
                     _editing = null;
                     _feedback = null;
@@ -320,7 +295,7 @@ namespace PetitBuy
                     }
                 }
 
-                if (_pressed != null || _downTime != Field.None)
+                if (_pressed != null || _downTime)
                 {
                     Redraw();
                 }
@@ -340,28 +315,28 @@ namespace PetitBuy
                 var pt = Logical(e.Location);
                 if (e.Button == MouseButtons.Right)
                 {
-                    if ((item != null && item == Hit(pt)) || (_downTime != Field.None && _downTime == TimeHit(pt)))
+                    if ((item != null && item == Hit(pt)) || (_downTime && TimeHit(pt)))
                     {
-                        RestoreRow(_downTime, item);
+                        RestoreRow(item);
                     }
                     else
                     {
                         Redraw();
                     }
                 }
-                else if (_dragging != Field.None)
+                else if (_dragging)
                 {
                     DragValue(pt.X);
-                    _dragging = Field.None;
+                    _dragging = false;
                     Capture = false;
                     Commit(_preview);
                     SetHover(Hit(pt), TimeHit(pt));
                 }
-                else if (_downTime != Field.None && _downTime == TimeHit(pt))
+                else if (_downTime && TimeHit(pt))
                 {
                     if (e.Button == MouseButtons.Left)
                     {
-                        BeginNumber(_downTime);
+                        BeginNumber();
                     }
                 }
                 else if (item != null)
@@ -386,7 +361,7 @@ namespace PetitBuy
                     }
                 }
 
-                _downTime = Field.None;
+                _downTime = false;
                 _outside = false;
                 SetHover(Hit(pt), TimeHit(pt));
                 AnimateRows();

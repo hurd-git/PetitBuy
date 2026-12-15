@@ -80,9 +80,11 @@ namespace PetitBuy
                 }
             }
 
-            int message = ReadInterval(values, "MessageMs", Intervals.MinMessage, Intervals.MaxMessage, Intervals.Defaults.Message);
-            int enter = ReadInterval(values, "EnterMs", Intervals.MinEnter, Intervals.MaxMessage / 2, Intervals.Defaults.Enter);
-            result.Timing = new Intervals(message, enter);
+            int message;
+            if (values.TryGetValue("MessageMs", out text) && int.TryParse(text, out message))
+            {
+                result.Timing = new Intervals(message);
+            }
 
             if (values.TryGetValue("Theme", out text))
             {
@@ -121,19 +123,11 @@ namespace PetitBuy
             return true;
         }
 
-        private static int ReadInterval(Dictionary<string, string> values, string name, int min, int max, int fallback)
-        {
-            string text;
-            int value;
-            return values.TryGetValue(name, out text) && int.TryParse(text, out value) && value >= min && value <= max
-                ? value : fallback;
-        }
-
         public static bool Save(Keys stop, Keys play, Intervals timing, int skinIndex)
         {
             try
             {
-                WriteSettings(ConfigPath, "[Hotkeys]", "Stop=" + stop, "Play=" + play, "", "[Timing]", "MessageMs=" + timing.Message, "EnterMs=" + timing.Enter, "", "[Appearance]", "Theme=" + ThemeNames[skinIndex]);
+                WriteSettings(ConfigPath, "[Hotkeys]", "Stop=" + stop, "Play=" + play, "", "[Timing]", "MessageMs=" + timing.Message, "", "[Appearance]", "Theme=" + ThemeNames[skinIndex]);
                 return true;
             }
             catch (IOException)

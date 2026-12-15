@@ -24,11 +24,10 @@ namespace PetitBuy
                 }
             }
 
-            private void TimeRow(Graphics g, float y, Field field)
+            private void TimeRow(Graphics g, float y)
             {
-                bool active = _numeric == field;
-                int index = field == Field.Message ? 0 : 1;
-                float hot = _hoverLevel[index], push = _pushLevel[index];
+                bool active = _numeric;
+                float hot = _hoverLevel[0], push = _pushLevel[0];
                 Color strip = Palette("4C4B45", "E2E2CA", "CBE7EA");
                 Color label = Palette("FFFBD8", "6C573A", "204F65");
                 Color slider = Palette("F6CA64", "D4A536", "399DB3");
@@ -36,13 +35,13 @@ namespace PetitBuy
                 Color cap = Palette("322F2A", "52493A", "24566C");
                 Color ink = Palette("FFF3C9", "FFFCE6", "F4FFFF");
                 strip = Mix(strip, slider, .08f * (active ? 1 : hot) + .07f * push);
-                using (var p = Soft(RowLeft, y - 15.5f, RowWidth, 31, 12))
+                using (var p = Soft(RowLeft, y - TimeHeight / 2, RowWidth, TimeHeight, 12))
                 {
                     Shape(g, p, strip);
                 }
 
-                Caption(g, field == Field.Message ? "消息间隔" : "回车间隔", label, 11.2f, 74, y + .5f, 62, false);
-                float fraction = (Value(field) - Minimum(field)) / (float)(Maximum(field) - Minimum(field));
+                Caption(g, "消息间隔", label, 11.2f, 74, y + .5f, 62, false);
+                float fraction = (_preview.Message - Intervals.MinMessage) / (float)(Intervals.MaxMessage - Intervals.MinMessage);
                 float knob = TrackLeft + (TrackRight - TrackLeft) * fraction;
                 Fill(g, rail, TrackLeft - 2, y - 2, TrackRight - TrackLeft + 4, 4, 2);
                 Fill(g, slider, TrackLeft - 2, y - 2, knob - TrackLeft + 4, 4, 2);
@@ -61,7 +60,7 @@ namespace PetitBuy
                     }
                 }
 
-                string value = active ? _digits : Value(field).ToString();
+                string value = active ? _digits : _preview.Message.ToString();
                 if (active && _fresh)
                 {
                     ink = _theme == 2 ? Color.White : C("423627");
@@ -89,10 +88,10 @@ namespace PetitBuy
                 Color mark = Palette("FFDB78", "A37B39", "38859A");
                 Color cap = Palette("322F2A", "52493A", "24566C");
                 Color ink = Palette("FFF3C9", "FFFCE6", "F4FFFF");
-                int index = play ? 3 : 2;
+                int index = play ? 2 : 1;
                 float hot = _hoverLevel[index], push = _pushLevel[index];
                 strip = Mix(strip, mark, .11f * (active ? 1 : hot) + .12f * push);
-                using (var p = Soft(RowLeft, y - 14, RowWidth, 28, 12))
+                using (var p = Soft(RowLeft, y - KeyHeight / 2, RowWidth, KeyHeight, 12))
                 {
                     Shape(g, p, strip);
                     if (active)
@@ -250,17 +249,16 @@ namespace PetitBuy
                     Caption(g, _feedback, _accent, 10, 112, 29, 176, true);
                 }
 
-                TimeRow(g, MessageY, Field.Message);
-                TimeRow(g, EnterY, Field.Enter);
+                TimeRow(g, MessageY);
                 for (int x = 74; x <= 326; x += 4)
                 {
                     if (Math.Abs(200 - x) > 24)
                     {
-                        Oval(g, rule, x - .72f, 123, 1.44f, 1.44f);
+                        Oval(g, rule, x - .72f, 105, 1.44f, 1.44f);
                     }
                 }
 
-                Caption(g, "快捷键", _accent, 10.3f, 74, 124, 252, true);
+                Caption(g, "快捷键", _accent, 10.3f, 74, 106, 252, true);
                 Row(g, StopY, form._stopKey);
                 Row(g, PlayY, form._playKey);
             }

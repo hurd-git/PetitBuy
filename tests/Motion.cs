@@ -339,20 +339,20 @@ namespace PetitBuy
                         Console.WriteLine("theme {0} setup {1:F1}ms, open paints {2}", _theme, prepared, popup.Time.Count);
                         var levels = (float[])typeof(SettingsPanel).GetField("_hoverLevel", _fields).GetValue(_settingsPanel);
                         var move = typeof(SettingsPanel).GetMethod("OnMouseMove", _fields);
-                        int row = k == 0 ? 61 : 182;
+                        int row = k == 0 ? 68 : 176;
                         move.Invoke(_settingsPanel, new object[] { new MouseEventArgs(MouseButtons.None, 0, Width / 2, Height * row / 250, 0) });
-                        Check(levels[k * 3] == 0 && _frames.Active, "settings hover starts gradually");
+                        Check(levels[k * 2] == 0 && _frames.Active, "settings hover starts gradually");
                         Pump(110);
-                        Check(levels[k * 3] == 1 && !_frames.Active, "settings hover settles");
+                        Check(levels[k * 2] == 1 && !_frames.Active, "settings hover settles");
                         var push = (float[])typeof(SettingsPanel).GetField("_pushLevel", _fields).GetValue(_settingsPanel);
                         typeof(SettingsPanel).GetMethod("OnMouseDown", _fields).Invoke(_settingsPanel, new object[] { new MouseEventArgs(MouseButtons.Left, 1, Width / 4, Height * row / 250, 0) });
                         Pump(90);
                         move.Invoke(_settingsPanel, new object[] { new MouseEventArgs(MouseButtons.None, 0, 1, 1, 0) });
                         Pump(80);
-                        Check(push[k * 3] == 1, "settings hold outside");
+                        Check(push[k * 2] == 1, "settings hold outside");
                         typeof(SettingsPanel).GetMethod("OnMouseUp", _fields).Invoke(_settingsPanel, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 1, 1, 0) });
                         Pump(140);
-                        Check(levels[k * 3] == 0 && push[k * 3] == 0 && !_frames.Active, "settings hover and press clear");
+                        Check(levels[k * 2] == 0 && push[k * 2] == 0 && !_frames.Active, "settings hover and press clear");
                         PopupRow(MouseButtons.Left, 20, 120, 20, 120);
                         Pump(100);
                         Check(!_settingsPanel.Visible && _settingsPanel.FramesReleased, "short fade on release");
@@ -404,12 +404,12 @@ namespace PetitBuy
                 TogglePlayback();
                 Pump(150);
                 form.Clear();
-                At(5000);
+                At(3000);
                 Pump(75);
                 Console.WriteLine("Footer paints on first paste before Enter: " + form.Time.Count);
                 Check(form.Time.Count > 0, "countdown switches to airplane");
-                At(5500);
-                At(5620);
+                At(3500);
+                At(3620);
                 Pump(90);
                 form.Clear();
                 ShowLimit();
@@ -472,7 +472,7 @@ namespace PetitBuy
                         }
 
                         double sum = 0, xSum = 0, ySum = 0;
-                        for (int y = Height * 50 / 250; y < Height * 73 / 250; y++)
+                        for (int y = Height * 57 / 250; y < Height * 80 / 250; y++)
                         {
                             for (int x = Width * 67 / 400; x < Width * 131 / 400; x++)
                             {
@@ -531,7 +531,7 @@ namespace PetitBuy
             }
 
             Check(!_frames.Active, "no idle frames after resize");
-            PopupRow(MouseButtons.Left, 290, 61, 290, 61);
+            PopupRow(MouseButtons.Left, 290, 68, 290, 68);
             bool editing = _settingsPanel.NumberKey(Keys.D3);
             ApplyWindowDpi(120, new Rectangle(-6000, -6000, 1920, 1080), true);
             using (var image = new Bitmap(Width, Height))

@@ -29,7 +29,7 @@ namespace PetitBuy
 
         private bool SaveIntervals(Intervals next)
         {
-            if (next.Message == _intervals.Message && next.Enter == _intervals.Enter)
+            if (next.Message == _intervals.Message)
             {
                 return true;
             }
@@ -184,7 +184,7 @@ namespace PetitBuy
 
             if (action == _playKey && _playButton.Enabled && !_seeking)
             {
-                HandlePlayRequest();
+                HandlePlayRequest(fromShortcut: true);
             }
         }
 
